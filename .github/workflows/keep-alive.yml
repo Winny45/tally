@@ -1,0 +1,24 @@
+name: Refresh banks and keep Tally awake
+# Every 6 hours: pulls new transactions for every linked bank, so Tally is current even when unopened.
+# The regular activity also stops Supabase's free tier pausing the project after a week unused.
+# This repository is public, so the log prints counts only, never account data.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refresh linked banks
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+        run: |
+          code=$(curl -s -o out.json -w '%{http_code}' --max-time 120 -X POST "$SUPABASE_URL/functions/v1/bank" \
+            -H 'Content-Type: application/json' -H "x-cron-secret: $CRON_SECRET" -d '{}')
+          echo "HTTP $code"
+          python3 -c "import json; d = json.load(open('out.json')); print('New transactions:', d.get('added'), '| Banks with a problem:', len(d.get('errors', [])))" || true
+          test "$code" = 200
