@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { HashRouter, NavLink, Route, Routes } from 'react-router-dom'
 import { bank, supabase } from './lib/backend'
+import { Splash } from './components/Recovery'
 import { StoreProvider, useStore } from './lib/store'
 import Accounts from './pages/Accounts'
 import Bills from './pages/Bills'
@@ -69,7 +70,7 @@ function Shell() {
         <div className="mode">{s.mode === 'cloud' ? 'Synced across your devices' : 'Stored on this device only'}</div>
       </nav>
       <main>
-        {!s.ready ? <div className="page"><p className="muted">Loading…</p></div> : (
+        {!s.ready ? <div className="page"><p className="muted">Loading your money…</p></div> : (
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/accounts" element={<Accounts />} />
@@ -127,13 +128,18 @@ function SignIn() {
 
 export default function App() {
   const [signedIn, setSignedIn] = useState<boolean | null>(supabase ? null : true)
+  const [slow, setSlow] = useState(false)
   useEffect(() => {
     if (!supabase) return
-    void supabase.auth.getSession().then(({ data }) => setSignedIn(!!data.session))
+    const timer = window.setTimeout(() => setSlow(true), 8000)
+    supabase.auth.getSession()
+      .then(({ data }) => setSignedIn(!!data.session))
+      .catch(() => setSignedIn(false)) // a broken saved login means signing in again, not a blank screen
+      .finally(() => clearTimeout(timer))
     const { data } = supabase.auth.onAuthStateChange((_e, session) => setSignedIn(!!session))
-    return () => data.subscription.unsubscribe()
+    return () => { clearTimeout(timer); data.subscription.unsubscribe() }
   }, [])
-  if (signedIn === null) return null
+  if (signedIn === null) return <Splash slow={slow} />
   if (!signedIn) return <SignIn />
   return <StoreProvider><HashRouter><Shell /></HashRouter></StoreProvider>
 }
