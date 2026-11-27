@@ -6,7 +6,7 @@ export interface Account {
   institution: string
   type: AccountType
   balance: number
-  source: 'manual' | 'bank' | 'demo'
+  source: 'manual' | 'bank' | 'demo' | 'estimated'
   external_id: string | null
   connection_id: string | null
   last_synced: string | null
@@ -20,7 +20,7 @@ export interface Txn {
   description: string
   category: string // '' = not yet categorised
   notes: string
-  source: 'manual' | 'bank' | 'csv' | 'demo' | 'receipt'
+  source: 'manual' | 'bank' | 'csv' | 'demo' | 'receipt' | 'mirror' | 'adjustment' | 'tfl'
   external_id: string | null
 }
 

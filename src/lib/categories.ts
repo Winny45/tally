@@ -168,6 +168,7 @@ export function smartSort(db: Tables, resortAll: boolean): Txn[] {
   }
   const next = new Map<string, string>()
   for (const t of db.transactions) {
+    if (t.source === 'mirror' || t.source === 'adjustment' || t.source === 'tfl') continue
     const rule = categorise(t.description, t.amount, bank.get(t.account_id))
     if (t.category === '') next.set(t.id, rule === 'Transfers' ? rule : learned(t) ?? rule)
     else if (resortAll && (WEAK.has(t.category) || t.category === 'Transfers' || !WEAK.has(rule))) next.set(t.id, rule)

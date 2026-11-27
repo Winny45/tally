@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import { bank, cloudBackend, localBackend, supabase } from './backend'
 import { smartSort } from './categories'
+import { estimatedBalance, isEstimated, newMirrors } from './estimated'
 import { demoFeed } from './demo'
 import { emptyTables, TABLE_NAMES } from './types'
 import type { Account, TableName, Tables, Txn } from './types'
@@ -83,7 +84,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const adjust = useCallback(async (accountId: string, delta: number) => {
     const a = dbRef.current.accounts.find(x => x.id === accountId)
-    if (a && a.source === 'manual' && delta) await save('accounts', { ...a, balance: round2(a.balance + delta) })
+    if (a && (a.source === 'manual' || isEstimated(a)) && delta) await save('accounts', { ...a, balance: round2(a.balance + delta) })
   }, [save])
   const saveTxn = useCallback(async (next: Txn, prev?: Txn) => {
     await save('transactions', next)
@@ -105,6 +106,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const changed = smartSort(t, !upgraded)
     if (changed.length) await save('transactions', changed)
     try { localStorage.setItem('tally-rules', RULES_VERSION) } catch { /* storage unavailable */ }
+    // Accounts no bank feed reaches (Chase) are rebuilt from what the linked accounts show.
+    for (const a of t.accounts.filter(isEstimated)) {
+      const mirrors = await newMirrors(t, a)
+      if (mirrors.length) { await save('transactions', mirrors); t.transactions.push(...mirrors) }
+      const balance = estimatedBalance(t, a.id)
+      if (balance !== a.balance) await save('accounts', { ...a, balance })
+    }
   }, [backend, save])
 
   const replaceAll = useCallback(async (t: Tables) => {

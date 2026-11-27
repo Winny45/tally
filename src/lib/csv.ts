@@ -20,8 +20,8 @@ export function parseDate(raw: string): string | null {
   if (m) return `${m[1]}-${m[2]}-${m[3]}`
   m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/)
   if (m) return iso(new Date(Number(m[3].length === 2 ? '20' + m[3] : m[3]), Number(m[2]) - 1, Number(m[1])))
-  m = s.match(/^(\d{1,2})\s+([A-Za-z]{3})[A-Za-z]*\s+(\d{4})/)
-  if (m && MONTHS.includes(m[2].toLowerCase())) return iso(new Date(Number(m[3]), MONTHS.indexOf(m[2].toLowerCase()), Number(m[1])))
+  m = s.match(/^(\d{1,2})[\s-]([A-Za-z]{3})[A-Za-z]*[\s-](\d{2,4})/)
+  if (m && MONTHS.includes(m[2].toLowerCase())) return iso(new Date(Number(m[3].length === 2 ? '20' + m[3] : m[3]), MONTHS.indexOf(m[2].toLowerCase()), Number(m[1])))
   return null
 }
 const num = (s: string | undefined) => {

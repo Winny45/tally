@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { CategorySelect, CatIcon, Empty, Field, Modal, num, Page } from '../components/ui'
 import { categorise, merchantKey, merchantName } from '../lib/categories'
+import { OWN_SOURCES } from '../lib/estimated'
 import { useStore } from '../lib/store'
 import type { Txn } from '../lib/types'
 import { fmtDate, fmtDay, money, round2, sum, today, uid } from '../lib/util'
@@ -13,7 +14,7 @@ export function TxnRow({ t, onClick, showDate }: { t: Txn; onClick?(): void; sho
     <li className={onClick ? 'click' : ''} onClick={onClick}>
       <CatIcon category={t.category || 'Other'} />
       <div className="row-main">
-        <b>{merchantName(t.description)}</b>
+        <b>{OWN_SOURCES.has(t.source) ? t.description : merchantName(t.description)}</b>
         <small>{showDate && `${fmtDate(t.date)} · `}{t.category || 'Uncategorised'}{acc && ` · ${acc.name}`}{hasReceipt && ' · 🧾 receipt'}</small>
       </div>
       <span className={`num ${t.amount > 0 ? 'good' : ''}`}>{t.amount > 0 ? '+' : ''}{money(t.amount)}</span>
