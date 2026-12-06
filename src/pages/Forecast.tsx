@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Legend, Lines } from '../components/charts'
 import type { Series } from '../components/charts'
-import { Field, num, Page, Segmented, Stat } from '../components/ui'
+import { Chips, Field, num, Stat } from '../components/ui'
 import { monthlyAverages, netWorth, project } from '../lib/analytics'
 import { useStore } from '../lib/store'
 import { money0 } from '../lib/util'
 
 const HORIZONS: [string, string][] = [['6', '6 months'], ['12', '1 year'], ['36', '3 years'], ['60', '5 years'], ['120', '10 years']]
 
-export default function Forecast() {
+export function ForecastSection() {
   const { db } = useStore()
   const avg = useMemo(() => monthlyAverages(db.transactions), [db.transactions])
   const [months, setMonths] = useState('12')
@@ -30,7 +30,8 @@ export default function Forecast() {
   const horizon = HORIZONS.find(h => h[0] === months)![1]
 
   return (
-    <Page title="Forecast" subtitle="Where you are heading if things carry on like this." actions={<Segmented value={months} onChange={setMonths} options={HORIZONS} />}>
+    <>
+      <Chips label="How far ahead" value={months} onChange={setMonths} options={HORIZONS} />
       <div className="grid cols-4">
         <Stat label="Net worth today" value={money0(now)} />
         <Stat label={`In ${horizon}`} value={money0(end.current)} tone={end.current >= now ? 'good' : 'bad'} sub={`${end.current >= now ? '+' : '−'}${money0(Math.abs(end.current - now))}`} />
@@ -56,6 +57,6 @@ export default function Forecast() {
           An estimate from the figures above, not a prediction. Investments can fall as well as rise, and the growth rate is your own assumption.
         </p>
       </div>
-    </Page>
+    </>
   )
 }

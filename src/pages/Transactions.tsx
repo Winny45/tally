@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { CategorySelect, CatIcon, Empty, Field, Modal, num, Page } from '../components/ui'
+import { useNavigate } from 'react-router-dom'
+import { CategorySelect, CatIcon, Empty, Field, Modal, num } from '../components/ui'
 import { categorise, merchantKey, merchantName } from '../lib/categories'
 import { OWN_SOURCES } from '../lib/estimated'
 import { useStore } from '../lib/store'
@@ -24,6 +25,7 @@ export function TxnRow({ t, onClick, showDate }: { t: Txn; onClick?(): void; sho
 
 export function TxnModal({ txn, onClose }: { txn: Txn | null; onClose(): void }) {
   const { db, save, saveTxn, deleteTxn, toast } = useStore()
+  const navigate = useNavigate()
   const [applyAll, setApplyAll] = useState(true)
   const [f, setF] = useState(() => ({
     description: txn?.description ?? '', amount: txn ? String(Math.abs(txn.amount)) : '', out: txn ? txn.amount < 0 : true,
@@ -76,54 +78,37 @@ export function TxnModal({ txn, onClose }: { txn: Txn | null; onClose(): void })
         )}
         <Field label="Notes"><input value={f.notes} onChange={e => set({ notes: e.target.value })} /></Field>
         {receipt && <p className="muted">🧾 Receipt attached: {receipt.merchant}, {money(receipt.total)}</p>}
+        {txn && !OWN_SOURCES.has(txn.source) && (
+          <button className="link" style={{ justifySelf: 'start' }} onClick={() => { onClose(); navigate(`/activity/shop/${encodeURIComponent(merchantKey(txn.description))}`) }}>
+            See every {merchantName(txn.description)} payment ›
+          </button>
+        )}
       </div>
     </Modal>
   )
 }
 
-export default function Transactions() {
-  const { db } = useStore()
-  const [q, setQ] = useState('')
-  const [account, setAccount] = useState('')
-  const [category, setCategory] = useState('')
-  const [limit, setLimit] = useState(150)
-  const [editing, setEditing] = useState<Txn | null | 'new'>(null)
-
-  const rows = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    return db.transactions
-      .filter(t => (!account || t.account_id === account) && (!category || t.category === category)
-        && (!needle || t.description.toLowerCase().includes(needle) || merchantName(t.description).toLowerCase().includes(needle) || t.notes.toLowerCase().includes(needle)))
-      .sort((a, b) => b.date.localeCompare(a.date))
-  }, [db.transactions, q, account, category])
+/** Transactions grouped by day, newest first, tap one to edit; shows more on request. */
+export function TxnList({ txns, empty = 'No transactions here', pageSize = 80 }: { txns: Txn[]; empty?: string; pageSize?: number }) {
+  const [limit, setLimit] = useState(pageSize)
+  const [editing, setEditing] = useState<Txn | null>(null)
+  const sorted = useMemo(() => [...txns].sort((a, b) => b.date.localeCompare(a.date)), [txns])
   const days = useMemo(() => {
     const m = new Map<string, Txn[]>()
-    for (const t of rows.slice(0, limit)) m.set(t.date, [...(m.get(t.date) ?? []), t])
+    for (const t of sorted.slice(0, limit)) m.set(t.date, [...(m.get(t.date) ?? []), t])
     return [...m]
-  }, [rows, limit])
-
+  }, [sorted, limit])
+  if (!sorted.length) return <Empty title={empty} emoji="🔍" />
   return (
-    <Page title="Transactions" subtitle="Tap one to change its category. Tally remembers for next time." actions={<button className="primary" disabled={!db.accounts.length} onClick={() => setEditing('new')}>Add transaction</button>}>
-      <div className="filters">
-        <input type="search" placeholder="Search" value={q} onChange={e => setQ(e.target.value)} aria-label="Search transactions" />
-        <select value={account} onChange={e => setAccount(e.target.value)} aria-label="Account"><option value="">All accounts</option>{db.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-        <CategorySelect value={category} onChange={setCategory} all="All categories" />
-      </div>
-      <div className="card">
-        {!rows.length ? <Empty title="No transactions" emoji="🔍">Link a bank, import a statement from Accounts, or add one by hand.</Empty> : (
-          <>
-            <p className="muted">{rows.length} transaction{rows.length === 1 ? '' : 's'}</p>
-            {days.map(([date, list]) => (
-              <div key={date}>
-                <div className="day-head"><span>{fmtDay(date)}</span><span className="num">{money(sum(list.map(t => t.amount)))}</span></div>
-                <ul className="list">{list.map(t => <TxnRow key={t.id} t={t} onClick={() => setEditing(t)} />)}</ul>
-              </div>
-            ))}
-            {rows.length > limit && <button style={{ marginTop: 12, width: '100%' }} onClick={() => setLimit(limit + 300)}>Show more</button>}
-          </>
-        )}
-      </div>
-      {editing && <TxnModal txn={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-    </Page>
+    <>
+      {days.map(([date, list]) => (
+        <div key={date}>
+          <div className="day-head"><span>{fmtDay(date)}</span><span className="num">{money(sum(list.map(t => t.amount)))}</span></div>
+          <ul className="list">{list.map(t => <TxnRow key={t.id} t={t} onClick={() => setEditing(t)} />)}</ul>
+        </div>
+      ))}
+      {sorted.length > limit && <button style={{ marginTop: 12, width: '100%' }} onClick={() => setLimit(limit + 200)}>Show more ({sorted.length - limit} left)</button>}
+      {editing && <TxnModal txn={editing} onClose={() => setEditing(null)} />}
+    </>
   )
 }

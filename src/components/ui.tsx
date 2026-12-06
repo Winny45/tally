@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import type { CSSProperties } from 'react'
 import { CATEGORIES, metaFor } from '../lib/categories'
@@ -72,12 +73,12 @@ export const CategorySelect = ({ value, onChange, all }: { value: string; onChan
 )
 
 /** Ranked horizontal bars: one hue, value labelled on every row. `icons` shows the category chip. */
-export function BarList({ rows, max, icons }: { rows: { label: string; value: number; sub?: string }[]; max?: number; icons?: boolean }) {
+export function BarList({ rows, max, icons, onPick }: { rows: { label: string; value: number; sub?: string }[]; max?: number; icons?: boolean; onPick?(label: string): void }) {
   const top = max ?? Math.max(1, ...rows.map(r => r.value))
   return (
     <ul className="barlist">
       {rows.map(r => (
-        <li key={r.label} className={icons ? '' : 'plain'}>
+        <li key={r.label} className={`${icons ? '' : 'plain'} ${onPick ? 'pick' : ''}`} onClick={onPick && (() => onPick(r.label))}>
           {icons && <CatIcon category={r.label} small />}
           <div className="barlist-row"><span>{r.label}{r.sub && <em> · {r.sub}</em>}</span><span className="num">{money(r.value)}</span></div>
           <div className="track"><div className="fill" style={{ width: `${Math.min(100, (r.value / top) * 100)}%` }} /></div>
@@ -87,8 +88,28 @@ export function BarList({ rows, max, icons }: { rows: { label: string; value: nu
   )
 }
 
-export function Progress({ value, max, over }: { value: number; max: number; over?: boolean }) {
-  return <div className="track"><div className={`fill ${over ? 'over' : ''}`} style={{ width: `${Math.min(100, max ? (value / max) * 100 : 0)}%` }} /></div>
+export function Progress({ value, max, over, warn, marker }: { value: number; max: number; over?: boolean; warn?: boolean; marker?: number }) {
+  return (
+    <div className="track">
+      <div className={`fill ${over ? 'over' : warn ? 'warn' : ''}`} style={{ width: `${Math.min(100, max ? (value / max) * 100 : 0)}%` }} />
+      {marker !== undefined && <i className="marker" style={{ left: `${Math.min(100, marker * 100)}%` }} title="Where you'd be at an even pace" />}
+    </div>
+  )
+}
+
+/** A row of pill buttons that scrolls sideways on a phone. */
+export function Chips<T extends string>({ value, onChange, options, label }: { value: T; onChange(v: T): void; options: [T, string][]; label?: string }) {
+  return (
+    <div className="chips" role="radiogroup" aria-label={label}>
+      {options.map(([v, l]) => <button key={v} role="radio" aria-checked={v === value} className={v === value ? 'on' : ''} onClick={() => onChange(v)}>{l}</button>)}
+    </div>
+  )
+}
+
+export function Back({ fallback, children }: { fallback: string; children: ReactNode }) {
+  const navigate = useNavigate()
+  const canGoBack = ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0
+  return <button className="back" onClick={() => (canGoBack ? navigate(-1) : navigate(fallback))}>‹ {children}</button>
 }
 
 interface TipProps { active?: boolean; label?: string | number; payload?: { name?: string; value?: number; color?: string }[] }

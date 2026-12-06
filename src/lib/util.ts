@@ -33,7 +33,7 @@ const gbp0 = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP'
 export const money = (n: number) => gbp.format(n)
 export const money0 = (n: number) => gbp0.format(n)
 export const moneyShort = (n: number) =>
-  Math.abs(n) >= 1000 ? `£${(n / 1000).toFixed(Math.abs(n) >= 10000 ? 0 : 1)}k` : `£${Math.round(n)}`
+  Math.abs(n) >= 1000 ? `£${(n / 1000).toFixed(Math.abs(n) >= 10000 ? 0 : 1).replace(/\.0$/, '')}k` : `£${Math.round(n)}`
 
 export const fmtDate = (s: string, opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) =>
   parseISO(s).toLocaleDateString('en-GB', opts)

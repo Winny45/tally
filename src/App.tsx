@@ -1,49 +1,36 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { HashRouter, NavLink, Route, Routes } from 'react-router-dom'
+import { HashRouter, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { bank, supabase } from './lib/backend'
 import { Splash } from './components/Recovery'
 import { StoreProvider, useStore } from './lib/store'
-import Accounts from './pages/Accounts'
-import Bills from './pages/Bills'
-import Dashboard from './pages/Dashboard'
-import Forecast from './pages/Forecast'
+import Accounts, { AccountDetail } from './pages/Accounts'
+import Activity from './pages/Activity'
+import { CategoryDetail, MerchantDetail } from './pages/Drill'
+import Home from './pages/Home'
+import Plan from './pages/Plan'
 import Receipts from './pages/Receipts'
-import Savings from './pages/Savings'
 import Settings from './pages/Settings'
-import Spending from './pages/Spending'
-import Transactions from './pages/Transactions'
 
 const ICONS: Record<string, string> = {
   home: 'M3 11l9-8 9 8M5 10v10h14V10',
   accounts: 'M3 7h18v12H3zM3 11h18M7 15h3',
   list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
-  chart: 'M4 20V10M10 20V4M16 20v-8M22 20H2',
-  bills: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
+  plan: 'M8 3v4M16 3v4M3 9h18M5 5h14v16H5zM8 13h3M8 17h6',
   receipt: 'M4 7h3l2-3h6l2 3h3v13H4zM12 17a4 4 0 100-8 4 4 0 000 8z',
-  save: 'M12 2v20M17 6H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6',
-  forecast: 'M3 17l6-6 4 4 8-8M15 7h6v6',
   settings: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4',
-  more: 'M5 12h.01M12 12h.01M19 12h.01',
 }
 const Icon = ({ name }: { name: string }) => <svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>
 
-const NAV: [string, string, string][] = [
-  ['/', 'Home', 'home'], ['/accounts', 'Accounts', 'accounts'], ['/transactions', 'Transactions', 'list'],
-  ['/spending', 'Spending', 'chart'], ['/bills', 'Bills & subs', 'bills'], ['/receipts', 'Receipts', 'receipt'],
-  ['/savings', 'Save money', 'save'], ['/forecast', 'Forecast', 'forecast'], ['/settings', 'Settings', 'settings'],
-]
+/** The four places you go every day; Receipts and Settings live in the menu. */
+const TABS: [string, string, string][] = [['/', 'Home', 'home'], ['/activity', 'Activity', 'list'], ['/plan', 'Plan', 'plan'], ['/accounts', 'Accounts', 'accounts']]
+const EXTRA: [string, string, string][] = [['/receipts', 'Receipts', 'receipt'], ['/settings', 'Settings', 'settings']]
 
-function More() {
-  return (
-    <div className="page"><h1>More</h1>
-      <div className="card"><ul className="list">
-        {NAV.filter(([to]) => !['/', '/transactions', '/spending', '/bills'].includes(to)).map(([to, label, icon]) => (
-          <li key={to}><NavLink to={to} style={{ display: 'flex', gap: 12, textDecoration: 'none', color: 'inherit', flex: 1 }}><Icon name={icon} />{label}</NavLink></li>
-        ))}
-      </ul></div>
-    </div>
-  )
+/** Each new screen starts at the top, not wherever the last one was scrolled to. */
+function ScrollToTop() {
+  const { pathname } = useLocation()
+  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
+  return null
 }
 
 function Shell() {
@@ -63,34 +50,39 @@ function Shell() {
 
   return (
     <div className="shell">
+      <ScrollToTop />
       <nav className="side">
         <div className="brand"><img src="icon-192.png" alt="" />Tally</div>
-        {NAV.map(([to, label, icon]) => <NavLink key={to} to={to} end={to === '/'}><Icon name={icon} />{label}</NavLink>)}
+        {TABS.map(([to, label, icon]) => <NavLink key={to} to={to} end={to === '/'}><Icon name={icon} />{label}</NavLink>)}
         <div className="spacer" />
+        {EXTRA.map(([to, label, icon]) => <NavLink key={to} to={to}><Icon name={icon} />{label}</NavLink>)}
         <div className="mode">{s.mode === 'cloud' ? 'Synced across your devices' : 'Stored on this device only'}</div>
       </nav>
       <main>
         {!s.ready ? <div className="page"><p className="muted">Loading your money…</p></div> : (
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/" element={<Home />} />
+            <Route path="/activity" element={<Activity />} />
+            <Route path="/activity/category/:name" element={<CategoryDetail />} />
+            <Route path="/activity/shop/:key" element={<MerchantDetail />} />
+            <Route path="/plan" element={<Plan />} />
+            <Route path="/plan/:section" element={<Plan />} />
             <Route path="/accounts" element={<Accounts />} />
-            <Route path="/transactions" element={<Transactions />} />
-            <Route path="/spending" element={<Spending />} />
-            <Route path="/bills" element={<Bills />} />
+            <Route path="/accounts/:id" element={<AccountDetail />} />
             <Route path="/receipts" element={<Receipts />} />
-            <Route path="/savings" element={<Savings />} />
-            <Route path="/forecast" element={<Forecast />} />
             <Route path="/settings" element={<Settings />} />
-            <Route path="/more" element={<More />} />
+            {/* addresses from the earlier layout */}
+            <Route path="/transactions" element={<Navigate to="/activity" replace />} />
+            <Route path="/spending" element={<Navigate to="/activity" replace />} />
+            <Route path="/bills" element={<Navigate to="/plan/bills" replace />} />
+            <Route path="/savings" element={<Navigate to="/plan/budgets" replace />} />
+            <Route path="/forecast" element={<Navigate to="/plan/forecast" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         )}
       </main>
       <nav className="tabbar">
-        <NavLink to="/" end><Icon name="home" />Home</NavLink>
-        <NavLink to="/transactions"><Icon name="list" />Activity</NavLink>
-        <NavLink to="/spending"><Icon name="chart" />Spending</NavLink>
-        <NavLink to="/bills"><Icon name="bills" />Bills</NavLink>
-        <NavLink to="/more"><Icon name="more" />More</NavLink>
+        {TABS.map(([to, label, icon]) => <NavLink key={to} to={to} end={to === '/'}><Icon name={icon} />{label}</NavLink>)}
       </nav>
       {s.toastMsg && <div className="toast" role="status">{s.toastMsg}</div>}
     </div>
