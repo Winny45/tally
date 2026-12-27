@@ -125,7 +125,7 @@ export function ChartTip({ active, label, payload }: TipProps) {
   )
 }
 
-export const num = (s: string) => {
-  const n = Number(s)
-  return Number.isFinite(n) ? n : 0
-}
+const plain = (s: string) => s.replace(/[£,\s]/g, '')
+/** True when the text is an amount as people type it: "1250", "£1,250.50", "-40". */
+export const isAmount = (s: string) => plain(s) !== '' && Number.isFinite(Number(plain(s)))
+export const num = (s: string) => (isAmount(s) ? Number(plain(s)) : 0)

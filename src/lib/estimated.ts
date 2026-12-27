@@ -49,10 +49,36 @@ export async function newMirrors(db: Tables, chase: Account): Promise<Txn[]> {
   return out
 }
 
-/** A correction that makes the account's total equal what the bank's app says today. */
-export function correction(db: Tables, chase: Account, actual: number, pending: Txn[] = []): Txn | null {
+/** The linked-bank side of new mirrors, marked as transfers where the bank's wording didn't make that clear, so moving money to Chase never counts as spending. */
+export function mirroredAsTransfers(db: Tables, mirrors: Txn[]): Txn[] {
+  const ids = new Set(mirrors.map(m => m.external_id?.replace('mirror:', '')))
+  return db.transactions.filter(t => ids.has(t.id) && ['', 'Other', 'Income', 'People'].includes(t.category)).map(t => ({ ...t, category: 'Transfers' }))
+}
+
+/**
+ * "Set actual balance" records what the bank's app said that day, so anything learned later about the days
+ * before it was already part of that figure. This returns the corrections, changed to absorb such late arrivals
+ * (an old TfL top-up, a slow transfer), so the balance stays where it was matched. Same-day changes still count,
+ * because there is no telling which side of the match they fell.
+ */
+export function absorb(db: Tables, accountId: string, changes: { date: string; amount: number }[]): Txn[] {
+  const fixes = db.transactions.filter(t => t.account_id === accountId && t.source === 'adjustment').sort((a, b) => a.date.localeCompare(b.date))
+  const out = new Map<string, Txn>()
+  for (const c of changes) {
+    const fix = fixes.find(f => f.date > c.date)
+    if (!fix) continue
+    const cur = out.get(fix.id) ?? fix
+    out.set(fix.id, { ...cur, amount: round2(cur.amount - c.amount) })
+  }
+  return [...out.values()].filter(f => f.amount !== fixes.find(x => x.id === f.id)!.amount)
+}
+
+/** `db` with these transactions added, or replaced where the id already exists. */
+export const withTxns = (db: Tables, rows: Txn[]): Tables => ({ ...db, transactions: [...new Map([...db.transactions, ...rows].map(t => [t.id, t])).values()] })
+
+/** A correction that makes the account's total equal what the bank's app says today. Kept even when it is £0, as the record of the match. */
+export function correction(db: Tables, chase: Account, actual: number, pending: Txn[] = []): Txn {
   const diff = round2(actual - estimatedBalance(db, chase.id) - sum(pending.map(t => t.amount)))
-  if (!diff) return null
   return {
     id: crypto.randomUUID(), account_id: chase.id, date: today(), amount: diff,
     description: 'Balance matched to the Chase app', category: 'Transfers', notes: '', source: 'adjustment', external_id: null,
@@ -78,6 +104,7 @@ export async function importTfl(file: File, chase: Account, db: Tables): Promise
 
   const have = new Set(db.transactions.filter(t => t.account_id === chase.id).map(t => t.external_id))
   const elsewhere = db.transactions.filter(t => t.account_id !== chase.id && /TFL|OYSTER|TRANSPORT FOR LONDON/i.test(t.description) && t.amount < 0)
+  const usedElsewhere = new Set<string>() // each payment in a linked account explains one top-up, not every one nearby
   const counts = new Map<string, number>()
   const res: TflResult = { rows: [], paidElsewhere: 0, duplicates: 0, found: 0 }
   for (const r of parsed.data) {
@@ -87,7 +114,9 @@ export async function importTfl(file: File, chase: Account, db: Tables): Promise
     const amount = moneyCols.map(c => Math.abs(Number(String(r[c] ?? '').replace(/[£,\s]/g, '')))).find(n => Number.isFinite(n) && n > 0)
     if (!date || !amount) continue
     res.found++
-    if (elsewhere.some(t => Math.abs(-t.amount - amount) < 0.005 && Math.abs(daysBetween(t.date, date)) <= 3)) { res.paidElsewhere++; continue }
+    const gap = (t: Txn) => Math.abs(daysBetween(t.date, date))
+    const paid = elsewhere.filter(t => !usedElsewhere.has(t.id) && Math.abs(-t.amount - amount) < 0.005 && gap(t) <= 3).sort((a, b) => gap(a) - gap(b))[0]
+    if (paid) { usedElsewhere.add(paid.id); res.paidElsewhere++; continue }
     const key = `${date}|${amount}`
     const n = (counts.get(key) ?? 0) + 1
     counts.set(key, n)

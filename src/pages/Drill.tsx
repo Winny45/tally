@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Bars } from '../components/charts'
 import { Back, CategorySelect, CatIcon, Empty, Progress } from '../components/ui'
-import { merchantName } from '../lib/categories'
+import { merchantName, NON_SPEND } from '../lib/categories'
 import { useStore } from '../lib/store'
 import { atMerchant, averageOf, budgetStatuses, inCategory, monthlySeries, topMerchants } from '../lib/tracking'
 import { addMonths, daysBetween, money, money0, monthStart, round2, sum, today } from '../lib/util'
@@ -21,8 +21,7 @@ function onPace(now: number, avg: number) {
 }
 
 export function CategoryDetail() {
-  const { name = '' } = useParams()
-  const category = decodeURIComponent(name)
+  const { name: category = '' } = useParams() // the router has already decoded it
   const { db } = useStore()
   const navigate = useNavigate()
   const [budgetOpen, setBudgetOpen] = useState(false)
@@ -34,21 +33,23 @@ export function CategoryDetail() {
   const budget = db.budgets.find(b => b.category === category)
   const status = budgetStatuses(db).find(s => s.budget.category === category)
   const cmp = onPace(now, avg)
+  const spending = !NON_SPEND.has(category) && category !== 'Income'
 
   return (
     <div className="page">
       <Back fallback="/activity">Back</Back>
       <div className="topbar" style={{ justifyContent: 'flex-start' }}><CatIcon category={category} /><h1>{category}</h1></div>
-      <div className="card" style={{ display: 'grid', gap: 14 }}>
+      {!spending && <div className="card"><p className="muted">{category === 'Income' ? 'Money coming in, so there is no spending or budget to show.' : 'Money moving between your own accounts. It never counts as spending or income.'}</p></div>}
+      {spending && <div className="card" style={{ display: 'grid', gap: 14 }}>
         <div className="trio">
           <div><span>This month so far</span><b>{money0(now)}</b></div>
           <div><span>On pace for</span><b className={cmp.tone}>{cmp.label}</b></div>
           <div><span>Usual month</span><b>{money0(avg)}</b></div>
         </div>
         <Bars data={series} series={SERIES} selected={series.length - 1} />
-      </div>
+      </div>}
 
-      <div className="card">
+      {spending && <div className="card">
         <div className="card-head"><h2>Budget</h2><button onClick={() => setBudgetOpen(true)}>{budget ? 'Edit' : 'Set a budget'}</button></div>
         {status ? (
           <div style={{ display: 'grid', gap: 8 }}>
@@ -58,7 +59,7 @@ export function CategoryDetail() {
             <small className="muted">At this pace you'll spend about {money0(status.projected)} this month. The line shows where an even pace would be today.</small>
           </div>
         ) : <p className="muted">No limit set. {avg > 0 && `Your average of ${money0(avg)} suggests about ${money0(Math.ceil(avg / 10) * 10)}.`}</p>}
-      </div>
+      </div>}
 
       {shops.length > 0 && (
         <div className="card">
@@ -82,8 +83,7 @@ export function CategoryDetail() {
 }
 
 export function MerchantDetail() {
-  const { key = '' } = useParams()
-  const shop = decodeURIComponent(key)
+  const { key: shop = '' } = useParams()
   const { db, save, toast } = useStore()
   const navigate = useNavigate()
   const match = useMemo(() => atMerchant(shop), [shop])

@@ -1,4 +1,4 @@
-import { advance, byCategory, cashAvailable, isIncome, isSpend, nextDue, spendIn } from './analytics'
+import { byCategory, cashAvailable, dueDates, isIncome, isSpend } from './analytics'
 import { merchantKey, merchantName } from './categories'
 import { isEstimated } from './estimated'
 import type { Account, Budget, Frequency, Recurring, Tables, Txn } from './types'
@@ -46,17 +46,14 @@ export function nextPayday(db: Tables): Payday {
   const t = today()
   const set = db.recurring.filter(r => r.active && r.kind === 'income').sort((a, b) => b.amount - a.amount)[0]
   if (set) {
-    let d = nextDue(set)
-    if (d <= t) d = advance(d, set.frequency)
-    return { date: d, source: 'set', name: set.name, amount: set.amount, frequency: set.frequency, recurring: set }
+    return { date: dueDates(set.next_due, set.frequency, addDays(t, 1), 1)[0], source: 'set', name: set.name, amount: set.amount, frequency: set.frequency, recurring: set }
   }
   const found = detectPay(db)
   if (found) {
-    let d = found.last
-    for (let i = 0; i < 200 && d <= t; i++) d = advance(d, found.frequency)
-    return { date: d, source: 'detected', name: found.name, amount: found.amount, frequency: found.frequency }
+    return { date: dueDates(found.last, found.frequency, addDays(t, 1), 1)[0], source: 'detected', name: found.name, amount: found.amount, frequency: found.frequency }
   }
-  return { date: addDays(addMonths(monthStart(t), 1), -1), source: 'month-end' }
+  // The 1st, so bills due on the last day of the month still count.
+  return { date: addMonths(monthStart(t), 1), source: 'month-end' }
 }
 
 export interface DueBill { r: Recurring; due: string }
@@ -67,9 +64,9 @@ export function billsBefore(db: Tables, until: string): DueBill[] {
   const out: DueBill[] = []
   for (const r of db.recurring) {
     if (!r.active || r.kind === 'income') continue
-    let d = nextDue(r)
-    if (d === t && db.transactions.some(x => x.date === t && x.amount < 0 && Math.abs(-x.amount - r.amount) <= Math.max(1, r.amount * 0.05))) d = advance(d, r.frequency)
-    for (let i = 0; i < 60 && d < until; i++) { out.push({ r, due: d }); d = advance(d, r.frequency) }
+    const dates = dueDates(r.next_due, r.frequency, t, 60)
+    if (dates[0] === t && db.transactions.some(x => x.date === t && x.amount < 0 && Math.abs(-x.amount - r.amount) <= Math.max(1, r.amount * 0.05))) dates.shift()
+    for (const due of dates) if (due < until) out.push({ r, due })
   }
   return out.sort((a, b) => a.due.localeCompare(b.due))
 }
@@ -83,7 +80,10 @@ export interface LeftToSpend {
   cardsOwed: number
   left: number
   perDay: number
+  /** today's spending, leaving out bills Tally already sets money aside for */
   spentToday: number
+  /** the daily share as it stood this morning, before today's spending came off */
+  todayAllowance: number
 }
 
 /** What is genuinely free to spend before payday: current-account money, minus bills still to come, minus card balances owed. */
@@ -96,7 +96,9 @@ export function leftToSpend(db: Tables): LeftToSpend {
   const billsTotal = round2(sum(bills.map(b => b.r.amount)))
   const cardsOwed = round2(-sum(db.accounts.filter(a => a.type === 'credit' && a.balance < 0).map(a => a.balance)))
   const left = round2(cash - billsTotal - cardsOwed)
-  return { pay, days, cash, bills, billsTotal, cardsOwed, left, perDay: round2(left / days), spentToday: round2(spendIn(db.transactions, t, t)) }
+  const billKeys = new Set(db.recurring.filter(r => r.active && r.kind !== 'income').map(r => merchantKey(r.name)))
+  const spentToday = round2(-sum(db.transactions.filter(x => x.date === t && isSpend(x) && !billKeys.has(merchantKey(x.description))).map(x => x.amount)))
+  return { pay, days, cash, bills, billsTotal, cardsOwed, left, perDay: round2(left / days), spentToday, todayAllowance: round2((left + spentToday) / days) }
 }
 
 // ---------------------------------------------------------------- budgets
@@ -132,7 +134,7 @@ const FLEXIBLE = new Set(['Groceries', 'Eating out', 'Nights out', 'Shopping', '
 export function suggestBudgets(db: Tables): { category: string; monthly_limit: number; average: number }[] {
   const m0 = monthStart(today())
   const first = db.transactions.reduce((a, t) => (t.date < a ? t.date : a), today())
-  const months = Math.max(1, Math.min(3, daysBetween(monthStart(first), m0) / 30 | 0))
+  const months = Math.max(1, Math.min(3, Math.round(daysBetween(monthStart(first), m0) / 30.4)))
   const have = new Set(db.budgets.map(b => b.category))
   return byCategory(db.transactions, addMonths(m0, -months), addDays(m0, -1))
     .filter(c => FLEXIBLE.has(c.category) && !have.has(c.category))

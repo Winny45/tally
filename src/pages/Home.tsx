@@ -79,7 +79,8 @@ export default function Home() {
 
   const { pay } = lts
   const until = pay.source === 'month-end' ? 'until the end of the month' : `until payday, ${fmtDay(pay.date)}`
-  const todayShare = lts.perDay > 0 ? Math.min(100, (lts.spentToday / lts.perDay) * 100) : 100
+  const todayShare = lts.todayAllowance > 0 ? Math.min(100, (lts.spentToday / lts.todayAllowance) * 100) : 100
+  const paySoon = pay.source !== 'month-end' && pay.date <= addDays(today(), 7)
   const payLine = pay.source === 'set' ? `Payday is set to ${fmtDay(pay.date)}.`
     : pay.source === 'detected' ? `Payday guessed from ${pay.name}.` : 'No regular pay found, so this runs to the end of the month.'
 
@@ -99,14 +100,14 @@ export default function Home() {
       <div className="card hero">
         <div>
           <div className="muted-light">Left to spend {until}</div>
-          <div className={`left-big ${lts.left < 0 ? '' : ''}`}>{money0(lts.left)}</div>
+          <div className="left-big">{money0(lts.left)}</div>
           <div className="muted-light">
             {lts.left > 0 ? `About ${money0(lts.perDay)} a day for ${lts.days} day${lts.days === 1 ? '' : 's'}` : 'Your bills and card balance are more than the money in your current accounts.'}
           </div>
         </div>
         {lts.left > 0 && (
           <div style={{ display: 'grid', gap: 6 }}>
-            <div className="muted-light" style={{ fontSize: '0.88rem' }}>Spent today: {money(lts.spentToday)} of {money0(lts.perDay)}</div>
+            <div className="muted-light" style={{ fontSize: '0.88rem' }}>Spent today: {money(lts.spentToday)} of {money0(lts.todayAllowance)}</div>
             <div className="today-bar"><i style={{ width: `${todayShare}%` }} /></div>
           </div>
         )}
@@ -153,9 +154,9 @@ export default function Home() {
         <div className="grid" style={{ alignContent: 'start' }}>
           <div className="card">
             <div className="card-head"><h2>Coming up this week</h2><Link to="/plan/bills">Bills</Link></div>
-            {soon.length || pay.date <= addDays(today(), 7) ? (
+            {soon.length || paySoon ? (
               <ul className="list">
-                {pay.source !== 'month-end' && pay.date <= addDays(today(), 7) && (
+                {paySoon && (
                   <li><CatIcon category="Income" /><div className="row-main"><b>{pay.name}</b><small>{fmtDay(pay.date)}</small></div><span className="num good">+{money0(pay.amount ?? 0)}</span></li>
                 )}
                 {soon.map(({ r, due }) => (
