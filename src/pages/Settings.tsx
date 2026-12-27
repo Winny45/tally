@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { JarvisCard } from '../components/JarvisCard'
 import { Page } from '../components/ui'
 import { supabase } from '../lib/backend'
 import { demoData } from '../lib/demo'
@@ -42,6 +43,7 @@ export default function Settings() {
           <p>Data is stored <b>on this device only</b>. To sync your phone, web and desktop, follow "Turn on sync" in the README to connect a Supabase project, then rebuild.</p>
         )}
       </div>
+      {s.mode === 'cloud' && <JarvisCard />}
       <div className="card">
         <h2>Install as an app</h2>
         <p>On a phone, open this site in your browser and choose <b>Add to Home Screen</b>. On a computer, use the install button in the address bar (Chrome or Edge). It then opens in its own window and works offline.</p>

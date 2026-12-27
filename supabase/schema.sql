@@ -105,3 +105,17 @@ drop policy if exists receipts_own_files on storage.objects;
 create policy receipts_own_files on storage.objects for all to authenticated
   using (bucket_id = 'receipts' and (storage.foldername(name))[1] = auth.uid()::text)
   with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- Jarvis link: one key per person, made in Settings. Only its SHA-256 hash is kept, and the `jarvis-summary`
+-- edge function looks it up. This section can be run on its own to add the link to an existing database.
+create table if not exists public.jarvis_keys (
+  user_id uuid primary key default auth.uid() references auth.users on delete cascade,
+  key_hash text not null unique check (key_hash ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz not null default now()
+);
+alter table public.jarvis_keys enable row level security;
+revoke all on public.jarvis_keys from anon, authenticated;
+grant select, insert, update, delete on public.jarvis_keys to authenticated;
+grant select on public.jarvis_keys to service_role;
+drop policy if exists own_rows on public.jarvis_keys;
+create policy own_rows on public.jarvis_keys for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());

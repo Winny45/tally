@@ -6,7 +6,11 @@ export const parseISO = (s: string) => {
   const [y, m, d] = s.split('-').map(Number)
   return new Date(y, m - 1, d)
 }
-export const today = () => iso(new Date())
+/** Unset in the app, where "today" is the device's own date. The edge function sets it, as servers run in UTC. */
+let timeZone: string | null = null
+export const setTimeZone = (tz: string | null) => { timeZone = tz }
+export const today = () =>
+  timeZone ? new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) : iso(new Date())
 export const addDays = (s: string, n: number) => {
   const d = parseISO(s)
   d.setDate(d.getDate() + n)

@@ -157,3 +157,39 @@ export const bank = {
   connections: () => bankCall<{ connections: BankConnection[] }>('connections'),
   disconnect: (id: string) => bankCall<{ ok: true }>('disconnect', { id }),
 }
+
+// ---- Jarvis (cloud mode): a key that lets Jarvis read the short summary from the `jarvis-summary` edge function ----
+const jarvisKeys = () => {
+  if (!supabase) throw new Error('Cloud sync is not configured')
+  return supabase.from('jarvis_keys')
+}
+async function newJarvisKey() {
+  const secret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+  const key = `tly_${secret}`
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))
+  return { key, key_hash: [...hash].map(b => b.toString(16).padStart(2, '0')).join('') }
+}
+
+export const jarvis = {
+  /** When the current key was made, or null if there is none. */
+  async since(): Promise<string | null> {
+    const { data, error } = await jarvisKeys().select('created_at').maybeSingle()
+    if (error) throw error
+    return data?.created_at ?? null
+  },
+  /** Makes a key, replacing any earlier one. Only its hash is stored, so this is the one time it can be shown. */
+  async connect(): Promise<string> {
+    const { key, key_hash } = await newJarvisKey()
+    const { data } = await supabase!.auth.getUser()
+    if (!data.user) throw new Error('you are signed out')
+    const { error } = await jarvisKeys().upsert({ user_id: data.user.id, key_hash, created_at: new Date().toISOString() })
+    if (error) throw error
+    return key
+  },
+  async revoke(): Promise<void> {
+    const { data } = await supabase!.auth.getUser()
+    if (!data.user) throw new Error('you are signed out')
+    const { error } = await jarvisKeys().delete().eq('user_id', data.user.id)
+    if (error) throw error
+  },
+}

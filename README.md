@@ -67,5 +67,7 @@ Build with `npm run build` and host the `dist` folder on any static host with HT
 - `src/lib/backend.ts` — local (IndexedDB) and cloud (Supabase) storage behind one interface
 - `src/lib/store.tsx` — app state, optimistic saves, auto-sync
 - `src/lib/categories.ts` — category list and merchant keyword rules (edit to taste)
+- `src/lib/summary.ts` — the read-only summary for Jarvis (Settings → Jarvis); `npm run build:summary` bundles it for its edge function
 - `supabase/schema.sql` — tables, row-level security, receipts bucket
 - `supabase/functions/bank/index.ts` — TrueLayer link + sync
+- `supabase/functions/jarvis-summary/` — answers Jarvis with that summary, given a key
