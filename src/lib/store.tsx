@@ -2,11 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import { bank, cloudBackend, localBackend, supabase } from './backend'
 import { smartSort } from './categories'
-import { estimatedBalance, isEstimated, newMirrors } from './estimated'
+import { absorb, estimatedBalance, isEstimated, mirroredAsTransfers, newMirrors, withTxns } from './estimated'
 import { demoFeed } from './demo'
 import { emptyTables, TABLE_NAMES } from './types'
 import type { Account, TableName, Tables, Txn } from './types'
-import { round2 } from './util'
+import { round2, sum } from './util'
 
 type RowOf<K extends TableName> = Tables[K][number]
 
@@ -86,15 +86,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const a = dbRef.current.accounts.find(x => x.id === accountId)
     if (a && (a.source === 'manual' || isEstimated(a)) && delta) await save('accounts', { ...a, balance: round2(a.balance + delta) })
   }, [save])
+  /** Applies a change to an account's payments to its balance; on an estimated account, changes from before the last match are absorbed. */
+  const settle = useCallback(async (accountId: string, changes: Txn[]) => {
+    const cur = dbRef.current
+    let delta = sum(changes.map(c => c.amount))
+    if (isEstimated(cur.accounts.find(x => x.id === accountId))) {
+      const fixes = absorb(cur, accountId, changes.filter(c => c.source !== 'adjustment'))
+      delta += sum(fixes.map(f => f.amount - cur.transactions.find(t => t.id === f.id)!.amount))
+      await save('transactions', fixes)
+    }
+    await adjust(accountId, round2(delta))
+  }, [save, adjust])
   const saveTxn = useCallback(async (next: Txn, prev?: Txn) => {
     await save('transactions', next)
-    if (prev && prev.account_id === next.account_id) await adjust(next.account_id, next.amount - prev.amount)
-    else { if (prev) await adjust(prev.account_id, -prev.amount); await adjust(next.account_id, next.amount) }
-  }, [save, adjust])
+    const undo = prev && { ...prev, amount: -prev.amount }
+    if (undo && undo.account_id === next.account_id) await settle(next.account_id, [undo, next])
+    else { if (undo) await settle(undo.account_id, [undo]); await settle(next.account_id, [next]) }
+  }, [save, settle])
   const deleteTxn = useCallback(async (t: Txn) => {
     await remove('transactions', t.id)
-    await adjust(t.account_id, -t.amount)
-  }, [remove, adjust])
+    await settle(t.account_id, [{ ...t, amount: -t.amount }])
+  }, [remove, settle])
 
   const reload = useCallback(async () => {
     const t = await backend.load()
@@ -107,10 +119,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (changed.length) await save('transactions', changed)
     try { localStorage.setItem('tally-rules', RULES_VERSION) } catch { /* storage unavailable */ }
     // Accounts no bank feed reaches (Chase) are rebuilt from what the linked accounts show.
+    let now = withTxns(t, changed)
     for (const a of t.accounts.filter(isEstimated)) {
-      const mirrors = await newMirrors(t, a)
-      if (mirrors.length) { await save('transactions', mirrors); t.transactions.push(...mirrors) }
-      const balance = estimatedBalance(t, a.id)
+      const mirrors = await newMirrors(now, a)
+      const rows = [...mirrors, ...absorb(now, a.id, mirrors), ...mirroredAsTransfers(now, mirrors)]
+      if (rows.length) { await save('transactions', rows); now = withTxns(now, rows) }
+      const balance = estimatedBalance(now, a.id)
       if (balance !== a.balance) await save('accounts', { ...a, balance })
     }
   }, [backend, save])
@@ -178,7 +192,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return
     const check = () => {
-      const linked = dbRef.current.accounts.filter(a => a.source !== 'manual')
+      const linked = dbRef.current.accounts.filter(a => a.source === 'bank' || a.source === 'demo')
       const stale = linked.some(a => !a.last_synced || Date.now() - Date.parse(a.last_synced) > 6 * 3600_000)
       if (stale && document.visibilityState === 'visible') void syncBanks(true)
     }

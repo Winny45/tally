@@ -26,6 +26,8 @@ const B = (re: RegExp, name: string, category: string) => ({ re, name, category 
 const BRANDS = [
   // moving money between your own accounts
   B(/NWESTPLAT|^ ?ACC-/, 'Credit card payment', 'Transfers'), B(/PAYMENT RECEIVED - THANK YOU|MANUALLY APPLIED PMT/, 'Card repayment received', 'Transfers'),
+  // named here so the shorter Tesco and Amazon patterns below don't claim them
+  B(/TESCO MOBILE/, 'Tesco Mobile', 'Bills & utilities'), B(/PRIME VIDEO|AMAZON PRIME|AMZNPRIME/, 'Amazon Prime', 'Subscriptions'),
   // groceries
   B(/TESCO/, 'Tesco', 'Groceries'), B(/SAINSBURY/, "Sainsbury's", 'Groceries'), B(/\bASDA\b/, 'Asda', 'Groceries'),
   B(/\bALDI\b/, 'Aldi', 'Groceries'), B(/\bLIDL\b/, 'Lidl', 'Groceries'), B(/MORRISONS/, 'Morrisons', 'Groceries'),
@@ -60,13 +62,13 @@ const BRANDS = [
   // bills
   B(/\bH3G\b/, 'Three', 'Bills & utilities'), B(/OCTOPUS ENERGY/, 'Octopus Energy', 'Bills & utilities'), B(/BRITISH GAS/, 'British Gas', 'Bills & utilities'),
   B(/\bEDF\b|E\.?ON\b|\bOVO\b|SCOTTISH ?POWER|\bSSE\b|SHELL ENERGY|BULB|UTILITA|WATER\b|ANGLIAN|SEVERN TRENT|THAMES WATER/, '', 'Bills & utilities'),
-  B(/\bH3G\b|\bBT\b|VIRGIN MEDIA|\bSKY\b|TALKTALK|VODAFONE|\bEE\b|\bO2\b|THREE\b|GIFFGAFF|VOXI|TESCO MOBILE|\bID MOBILE|LEBARA|SMARTY|HYPEROPTIC|COMMUNITY FIBRE|WIFI|BROADBAND|TV LICEN/, '', 'Bills & utilities'),
+  B(/\bH3G\b|\bBT\b|VIRGIN MEDIA|\bSKY\b|TALKTALK|VODAFONE|\bEE\b|\bO2\b|THREE\b|GIFFGAFF|VOXI|\bID MOBILE|LEBARA|SMARTY|HYPEROPTIC|COMMUNITY FIBRE|WIFI|BROADBAND|TV LICEN/, '', 'Bills & utilities'),
   B(/INSURANCE|AVIVA|ADMIRAL|DIRECT LINE|\bAXA\b|\bLV=|HASTINGS DIRECT|STUDENT LOAN|\bSLC\b|HMRC/, '', 'Bills & utilities'),
   // housing
   B(/COUNCIL|GOODLORD|OPENRENT|LETTING|LANDLORD|\bRENT\b|MORTGAGE|GROUND RENT|ESTATE AGENT/, '', 'Housing'),
   // subscriptions
   B(/NETFLIX/, 'Netflix', 'Subscriptions'), B(/SPOTIFY/, 'Spotify', 'Subscriptions'), B(/DISNEY ?\+|DISNEY PLUS/, 'Disney+', 'Subscriptions'),
-  B(/PRIME VIDEO|AMAZON PRIME|AMZNPRIME/, 'Amazon Prime', 'Subscriptions'), B(/APPLE\.COM|ITUNES|ICLOUD/, 'Apple', 'Subscriptions'),
+  B(/APPLE\.COM|ITUNES|ICLOUD/, 'Apple', 'Subscriptions'),
   B(/YOUTUBE/, 'YouTube', 'Subscriptions'), B(/GOOGLE (ONE|STORAGE)/, 'Google One', 'Subscriptions'), B(/OPENAI|CHATGPT/, 'ChatGPT', 'Subscriptions'),
   B(/ANTHROPIC|CLAUDE\.AI/, 'Claude', 'Subscriptions'), B(/AUDIBLE|NOW ?TV|PARAMOUNT|CRUNCHYROLL|GITHUB|ADOBE|MICROSOFT|\bMSFT\b|DROPBOX|NOTION|PATREON|DUOLINGO|LINKEDIN|TWITCH|DISCORD|NORDVPN|EXPRESSVPN|1PASSWORD|\bOOC AI\b|CURSOR/, '', 'Subscriptions'),
   // entertainment

@@ -62,23 +62,25 @@ const PER_MONTH: Record<Frequency, number> = {
 }
 export const monthlyCost = (r: Recurring) => round2(r.amount * PER_MONTH[r.frequency])
 
-export function advance(date: string, f: Frequency): string {
+/** The date `n` periods after `date`. Counting from the original date keeps a bill due on the 31st from slipping to the 28th for good. */
+export function advance(date: string, f: Frequency, n = 1): string {
   switch (f) {
-    case 'weekly': return addDays(date, 7)
-    case 'fortnightly': return addDays(date, 14)
-    case 'four-weekly': return addDays(date, 28)
-    case 'monthly': return addMonths(date, 1)
-    case 'quarterly': return addMonths(date, 3)
-    case 'yearly': return addMonths(date, 12)
+    case 'weekly': return addDays(date, 7 * n)
+    case 'fortnightly': return addDays(date, 14 * n)
+    case 'four-weekly': return addDays(date, 28 * n)
+    case 'monthly': return addMonths(date, n)
+    case 'quarterly': return addMonths(date, 3 * n)
+    case 'yearly': return addMonths(date, 12 * n)
   }
 }
-/** The next date on or after today that this item falls due. */
-export function nextDue(r: Recurring): string {
-  let d = r.next_due
-  const t = today()
-  for (let i = 0; d < t && i < 2000; i++) d = advance(d, r.frequency)
-  return d
+/** The first `count` dates on or after `from` in a schedule that starts at `start`. */
+export function dueDates(start: string, f: Frequency, from: string, count: number): string[] {
+  let i = 0
+  while (i < 2000 && advance(start, f, i) < from) i++
+  return Array.from({ length: count }, (_, k) => advance(start, f, i + k))
 }
+/** The next date on or after today that this item falls due. */
+export const nextDue = (r: Recurring) => dueDates(r.next_due, r.frequency, today(), 1)[0]
 export function upcoming(recurring: Recurring[], days: number) {
   const limit = addDays(today(), days)
   return recurring.filter(r => r.active).map(r => ({ r, due: nextDue(r) }))

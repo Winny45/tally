@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Lines } from '../components/charts'
 import type { Series } from '../components/charts'
-import { Back, BankDot, Chips, Empty, Field, Modal, num, Page } from '../components/ui'
+import { Back, BankDot, Chips, Empty, Field, isAmount, Modal, num, Page } from '../components/ui'
 import { cashAvailable, netWorth } from '../lib/analytics'
 import { bank } from '../lib/backend'
 import type { BankConnection } from '../lib/backend'
 import { importCsv } from '../lib/csv'
-import { correction, estimatedBalance, importTfl, isEstimated, newMirrors } from '../lib/estimated'
+import { absorb, correction, estimatedBalance, importTfl, isEstimated, mirroredAsTransfers, newMirrors, withTxns } from '../lib/estimated'
 import { demoData } from '../lib/demo'
 import { useStore } from '../lib/store'
 import { balanceHistory } from '../lib/tracking'
@@ -43,7 +43,7 @@ function AccountModal({ account, onClose }: { account: Account | null; onClose()
         {account && (confirm
           ? <button className="danger" onClick={async () => { await remove('accounts', account.id); onClose() }}>Yes, remove it and its {count} transaction{count === 1 ? "" : "s"}</button>
           : <button className="danger" onClick={() => setConfirm(true)}>Remove account</button>)}
-        <button className="primary" disabled={!f.name.trim()} onClick={submit}>Save</button>
+        <button className="primary" disabled={!f.name.trim() || (f.balance.trim() !== '' && !isAmount(f.balance))} onClick={submit}>Save</button>
       </>}>
       <div className="form">
         <Field label="Name"><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="e.g. Vanguard ISA" autoFocus={!account} /></Field>
@@ -51,7 +51,7 @@ function AccountModal({ account, onClose }: { account: Account | null; onClose()
           <Field label="Provider"><input value={f.institution} onChange={e => setF({ ...f, institution: e.target.value })} placeholder="e.g. Vanguard" /></Field>
           <Field label="Type"><select value={f.type} onChange={e => setF({ ...f, type: e.target.value as AccountType })}>{TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
         </div>
-        <Field label="Current balance (£)" hint={linked ? 'Kept up to date by your bank.' : estimated ? 'Worked out from your other accounts. Use "Set balance" to correct it.' : 'Use a negative number for money owed, such as a credit card balance.'}>
+        <Field label="Current balance (£)" hint={!linked && !estimated && f.balance.trim() !== '' && !isAmount(f.balance) ? "That isn't an amount Tally can read." : linked ? 'Kept up to date by your bank.' : estimated ? 'Worked out from your other accounts. Use "Set actual balance" to correct it.' : 'Use a negative number for money owed, such as a credit card balance.'}>
           <input inputMode="decimal" value={f.balance} disabled={linked || estimated} onChange={e => setF({ ...f, balance: e.target.value })} />
         </Field>
       </div>
@@ -70,15 +70,15 @@ function ChaseBalanceModal({ account, onClose }: { account: Account | null; onCl
     const db: Tables = s.db
     if (account) {
       const fix = correction(db, account, actual)
-      if (fix) await s.save('transactions', fix)
+      await s.save('transactions', fix)
       await s.save('accounts', { ...account, balance: actual })
-      s.toast(fix ? `Chase set to ${money(actual)} (${fix.amount > 0 ? '+' : ''}${money(fix.amount)} correction)` : 'Chase already matched')
+      s.toast(fix.amount ? `Chase set to ${money(actual)} (${fix.amount > 0 ? '+' : ''}${money(fix.amount)} correction)` : 'Chase already matched')
     } else {
       const acc: Account = { id: uid(), name: 'Chase current account', institution: 'Chase', type: 'current', balance: actual, source: 'estimated', external_id: null, connection_id: null, last_synced: null }
       await s.save('accounts', acc)
       const mirrors = await newMirrors(db, acc)
       const fix = correction(db, acc, actual, mirrors)
-      await s.save('transactions', [...mirrors, ...(fix ? [fix] : [])])
+      await s.save('transactions', [...mirrors, fix, ...mirroredAsTransfers(db, mirrors)])
       s.toast(`Chase added, with ${mirrors.length} past transfer${mirrors.length === 1 ? '' : 's'} found in your other accounts`)
     }
     setBusy(false)
@@ -86,7 +86,7 @@ function ChaseBalanceModal({ account, onClose }: { account: Account | null; onCl
   }
   return (
     <Modal title={account ? 'Set actual Chase balance' : 'Add Chase'} onClose={onClose}
-      footer={<button className="primary" disabled={busy || value.trim() === ''} onClick={submit}>{busy ? 'Saving…' : account ? 'Set balance' : 'Add Chase'}</button>}>
+      footer={<button className="primary" disabled={busy || !isAmount(value)} onClick={submit}>{busy ? 'Saving…' : account ? 'Set balance' : 'Add Chase'}</button>}>
       <div className="form">
         {!account && <p>Chase can't be linked, so Tally works it out instead: money you move to or from Chase in your other accounts is added automatically, and TfL top-ups can be imported. Anything else you spend on the Chase card won't show, so correct the balance now and then.</p>}
         <Field label="Balance shown in the Chase app right now (£)" hint={account ? `Tally currently estimates ${money(account.balance)}.` : undefined}>
@@ -109,7 +109,7 @@ function BalanceChart({ accounts, txns, pick }: { accounts: Account[]; txns: Txn
   return (
     <div style={{ display: 'grid', gap: 10 }}>
       {!pick && accounts.length > 1 && <Chips label="Show" value={shown} onChange={setShown} options={[['total', 'All accounts'], ...accounts.map(a => [a.id, a.name] as [string, string])]} />}
-      <p className="muted">{change >= 0 ? 'Up' : 'Down'} <b className={change >= 0 ? 'good' : 'bad'}>{money(Math.abs(change))}</b> since {points[0].label}</p>
+      <p className="muted">{change >= 0 ? 'Up' : 'Down'} <b className={change >= 0 ? 'good' : 'bad'}>{money(Math.abs(change))}</b> since {fmtDate(points[0].date, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
       <Lines data={points} series={series} />
       {notes.length > 0 && <small className="muted">Worked out from your transactions. {notes.map(n => `${n.account.name} history starts ${fmtDate(n.from)}`).join('; ')}, so it's shown flat before then.</small>}
     </div>
@@ -178,7 +178,7 @@ export default function Accounts() {
       ))}
       <div className="actions">
         <button onClick={() => setEditing('new')}>+ Add an account by hand</button>
-        {!hasChase && s.mode === 'cloud' && <button onClick={() => setChaseModal('new')}>+ Add Chase (estimated)</button>}
+        {!hasChase && db.accounts.length > 0 && <button onClick={() => setChaseModal('new')}>+ Add Chase (estimated)</button>}
       </div>
       {s.mode === 'cloud' && (
         <div className="card">
@@ -233,8 +233,9 @@ export function AccountDetail() {
     if (!file) return
     try {
       const res = await importTfl(file, a, db)
-      await s.save('transactions', res.rows)
-      await s.save('accounts', { ...a, balance: estimatedBalance({ ...db, transactions: [...db.transactions, ...res.rows] }, a.id) })
+      const rows = [...res.rows, ...absorb(db, a.id, res.rows)]
+      await s.save('transactions', rows)
+      await s.save('accounts', { ...a, balance: estimatedBalance(withTxns(db, rows), a.id) })
       s.toast(!res.found ? 'No top-ups found in this file. If that looks wrong, tell me its column names.'
         : `Added ${res.rows.length} TfL top-up${res.rows.length === 1 ? '' : 's'}${res.paidElsewhere ? `; ${res.paidElsewhere} were paid from another account` : ''}${res.duplicates ? `; ${res.duplicates} already here` : ''}`)
     } catch (e) { s.toast((e as Error).message) }
@@ -247,7 +248,7 @@ export function AccountDetail() {
       <div className="card" style={{ display: 'grid', gap: 14 }}>
         <div className="topbar" style={{ justifyContent: 'flex-start' }}>
           <BankDot name={a.institution || a.name} />
-          <div className="row-main"><h2>{a.name}</h2><small className="muted">{a.institution || 'Manual'} · {TYPES.find(t => t[0] === a.type)?.[1]} · {a.source === 'bank' ? ago(a.last_synced) : isEstimated(a) ? 'estimated' : 'updated by hand'}</small></div>
+          <div className="row-main"><h2>{a.name}</h2><small className="muted">{a.institution || 'Manual'} · {TYPES.find(t => t[0] === a.type)?.[1]} · {a.source === 'bank' ? ago(a.last_synced) : isEstimated(a) ? 'estimated' : a.source === 'demo' ? 'demo' : 'updated by hand'}</small></div>
         </div>
         <div className="stat"><strong className={`num ${a.balance < 0 ? 'bad' : ''}`}>{isEstimated(a) ? '≈ ' : ''}{money(a.balance)}</strong></div>
         <div className="actions">
