@@ -84,6 +84,27 @@ test('works out unsorted payments and the estimated account as the app does on l
   assert.deepEqual(s.budgets, [{ name: 'Groceries', spent: 12.5, limit: 200 }])
 })
 
+test('a late transfer to Chase leaves a matched balance alone and never counts as spending', async () => {
+  at('2026-05-20T12:00:00Z')
+  const nat = acc({ institution: 'NatWest', balance: 500, source: 'bank' }), chase = acc({ name: 'Chase', balance: 300, source: 'estimated' })
+  own(ANN, {
+    accounts: [nat, chase],
+    transactions: [txn(nat, '2026-05-10', -100, { description: 'CHASE TOP UP', category: 'Other', source: 'bank' }), txn(chase, '2026-05-15', 300, { category: 'Transfers', source: 'adjustment' })],
+    budgets: [{ id: randomUUID(), category: 'Other', monthly_limit: 50 }],
+  })
+  const s = await read(connect(ANN))
+  assert.equal(s.leftToSpend, 800)
+  assert.equal(s.budgets[0].spent, 0)
+})
+
+test('month ends: a bill on the 31st keeps its day, and one due on the last day counts', async () => {
+  at('2026-03-05T12:00:00Z')
+  own(ANN, { accounts: [acc({ balance: 100 })], recurring: [bill('Rent', 40, '2026-01-31')] })
+  const s = await read(connect(ANN))
+  assert.deepEqual(s.bills, [{ name: 'Rent', amount: 40, due: '2026-03-31' }])
+  assert.equal(s.payday, null); assert.equal(s.leftToSpend, 60)
+})
+
 test('says null or empty when Tally has no figure', async () => {
   assert.deepEqual({ ...await read(connect(ANN)), asOf: 0 }, { v: 1, asOf: 0, currency: 'GBP', payday: null, leftToSpend: null, bills: [], budgets: [] })
   own(ANN, { accounts: [acc({ balance: 40 })] })

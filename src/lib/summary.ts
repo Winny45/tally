@@ -1,5 +1,5 @@
 import { smartSort } from './categories'
-import { estimatedBalance, isEstimated, newMirrors } from './estimated'
+import { absorb, estimatedBalance, isEstimated, mirroredAsTransfers, newMirrors, withTxns } from './estimated'
 import { billsBefore, budgetStatuses, leftToSpend } from './tracking'
 import type { Tables } from './types'
 import { addDays, round2, today } from './util'
@@ -28,12 +28,12 @@ const MAX_ROWS = 20
 
 /** What the app does to freshly loaded data (see `reload` in store.tsx), without saving anything. */
 async function settle(raw: Tables): Promise<Tables> {
-  const sorted = new Map(smartSort(raw, false).map(t => [t.id, t]))
-  const db: Tables = { ...raw, transactions: raw.transactions.map(t => sorted.get(t.id) ?? t) }
+  let db = withTxns(raw, smartSort(raw, false))
   for (const a of raw.accounts.filter(isEstimated)) {
-    db.transactions.push(...await newMirrors(db, a))
+    const mirrors = await newMirrors(db, a)
+    db = withTxns(db, [...mirrors, ...absorb(db, a.id, mirrors), ...mirroredAsTransfers(db, mirrors)])
     const balance = estimatedBalance(db, a.id)
-    db.accounts = db.accounts.map(x => (x.id === a.id ? { ...x, balance } : x))
+    db = { ...db, accounts: db.accounts.map(x => (x.id === a.id ? { ...x, balance } : x)) }
   }
   return db
 }

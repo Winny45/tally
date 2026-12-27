@@ -41,7 +41,7 @@ new Intl.NumberFormat("en-GB", {
 	currency: "GBP",
 	maximumFractionDigits: 0
 });
-var round2 = (n) => Math.round(n * 100) / 100;
+var round2 = (n) => Math.round(n * 100) / 100 + 0;
 var sum = (ns) => ns.reduce((a, b) => a + b, 0);
 // src/lib/categories.ts
 /** Money moved between your own accounts: not spending, not income. */
@@ -54,6 +54,8 @@ var B = (re, name, category) => ({
 var BRANDS = [
 	B(/NWESTPLAT|^ ?ACC-/, "Credit card payment", "Transfers"),
 	B(/PAYMENT RECEIVED - THANK YOU|MANUALLY APPLIED PMT/, "Card repayment received", "Transfers"),
+	B(/TESCO MOBILE/, "Tesco Mobile", "Bills & utilities"),
+	B(/PRIME VIDEO|AMAZON PRIME|AMZNPRIME/, "Amazon Prime", "Subscriptions"),
 	B(/TESCO/, "Tesco", "Groceries"),
 	B(/SAINSBURY/, "Sainsbury's", "Groceries"),
 	B(/\bASDA\b/, "Asda", "Groceries"),
@@ -125,13 +127,12 @@ var BRANDS = [
 	B(/OCTOPUS ENERGY/, "Octopus Energy", "Bills & utilities"),
 	B(/BRITISH GAS/, "British Gas", "Bills & utilities"),
 	B(/\bEDF\b|E\.?ON\b|\bOVO\b|SCOTTISH ?POWER|\bSSE\b|SHELL ENERGY|BULB|UTILITA|WATER\b|ANGLIAN|SEVERN TRENT|THAMES WATER/, "", "Bills & utilities"),
-	B(/\bH3G\b|\bBT\b|VIRGIN MEDIA|\bSKY\b|TALKTALK|VODAFONE|\bEE\b|\bO2\b|THREE\b|GIFFGAFF|VOXI|TESCO MOBILE|\bID MOBILE|LEBARA|SMARTY|HYPEROPTIC|COMMUNITY FIBRE|WIFI|BROADBAND|TV LICEN/, "", "Bills & utilities"),
+	B(/\bH3G\b|\bBT\b|VIRGIN MEDIA|\bSKY\b|TALKTALK|VODAFONE|\bEE\b|\bO2\b|THREE\b|GIFFGAFF|VOXI|\bID MOBILE|LEBARA|SMARTY|HYPEROPTIC|COMMUNITY FIBRE|WIFI|BROADBAND|TV LICEN/, "", "Bills & utilities"),
 	B(/INSURANCE|AVIVA|ADMIRAL|DIRECT LINE|\bAXA\b|\bLV=|HASTINGS DIRECT|STUDENT LOAN|\bSLC\b|HMRC/, "", "Bills & utilities"),
 	B(/COUNCIL|GOODLORD|OPENRENT|LETTING|LANDLORD|\bRENT\b|MORTGAGE|GROUND RENT|ESTATE AGENT/, "", "Housing"),
 	B(/NETFLIX/, "Netflix", "Subscriptions"),
 	B(/SPOTIFY/, "Spotify", "Subscriptions"),
 	B(/DISNEY ?\+|DISNEY PLUS/, "Disney+", "Subscriptions"),
-	B(/PRIME VIDEO|AMAZON PRIME|AMZNPRIME/, "Amazon Prime", "Subscriptions"),
 	B(/APPLE\.COM|ITUNES|ICLOUD/, "Apple", "Subscriptions"),
 	B(/YOUTUBE/, "YouTube", "Subscriptions"),
 	B(/GOOGLE (ONE|STORAGE)/, "Google One", "Subscriptions"),
@@ -320,11 +321,48 @@ async function newMirrors(db, chase) {
 	}
 	return out;
 }
+/** The linked-bank side of new mirrors, marked as transfers where the bank's wording didn't make that clear, so moving money to Chase never counts as spending. */
+function mirroredAsTransfers(db, mirrors) {
+	const ids = new Set(mirrors.map((m) => m.external_id?.replace("mirror:", "")));
+	return db.transactions.filter((t) => ids.has(t.id) && [
+		"",
+		"Other",
+		"Income",
+		"People"
+	].includes(t.category)).map((t) => ({
+		...t,
+		category: "Transfers"
+	}));
+}
+/**
+* "Set actual balance" records what the bank's app said that day, so anything learned later about the days
+* before it was already part of that figure. This returns the corrections, changed to absorb such late arrivals
+* (an old TfL top-up, a slow transfer), so the balance stays where it was matched. Same-day changes still count,
+* because there is no telling which side of the match they fell.
+*/
+function absorb(db, accountId, changes) {
+	const fixes = db.transactions.filter((t) => t.account_id === accountId && t.source === "adjustment").sort((a, b) => a.date.localeCompare(b.date));
+	const out = /* @__PURE__ */ new Map();
+	for (const c of changes) {
+		const fix = fixes.find((f) => f.date > c.date);
+		if (!fix) continue;
+		const cur = out.get(fix.id) ?? fix;
+		out.set(fix.id, {
+			...cur,
+			amount: round2(cur.amount - c.amount)
+		});
+	}
+	return [...out.values()].filter((f) => f.amount !== fixes.find((x) => x.id === f.id).amount);
+}
+/** `db` with these transactions added, or replaced where the id already exists. */
+var withTxns = (db, rows) => ({
+	...db,
+	transactions: [...new Map([...db.transactions, ...rows].map((t) => [t.id, t])).values()]
+});
 // src/lib/analytics.ts
 var isSpend = (t) => t.amount < 0 && !NON_SPEND.has(t.category);
 var isIncome = (t) => t.amount > 0 && !NON_SPEND.has(t.category);
 var inRange = (t, from, to) => t.date >= from && t.date <= to;
-var spendIn = (txns, from, to) => -sum(txns.filter((t) => isSpend(t) && inRange(t, from, to)).map((t) => t.amount));
 function byCategory(txns, from, to) {
 	const m = /* @__PURE__ */ new Map();
 	for (const t of txns) if (isSpend(t) && inRange(t, from, to)) m.set(t.category || "Other", (m.get(t.category || "Other") ?? 0) - t.amount);
@@ -334,22 +372,22 @@ function byCategory(txns, from, to) {
 	})).sort((a, b) => b.total - a.total);
 }
 var cashAvailable = (accounts) => round2(sum(accounts.filter((a) => a.type === "current" || a.type === "cash").map((a) => a.balance)));
-function advance(date, f) {
+/** The date `n` periods after `date`. Counting from the original date keeps a bill due on the 31st from slipping to the 28th for good. */
+function advance(date, f, n = 1) {
 	switch (f) {
-		case "weekly": return addDays(date, 7);
-		case "fortnightly": return addDays(date, 14);
-		case "four-weekly": return addDays(date, 28);
-		case "monthly": return addMonths(date, 1);
-		case "quarterly": return addMonths(date, 3);
-		case "yearly": return addMonths(date, 12);
+		case "weekly": return addDays(date, 7 * n);
+		case "fortnightly": return addDays(date, 14 * n);
+		case "four-weekly": return addDays(date, 28 * n);
+		case "monthly": return addMonths(date, n);
+		case "quarterly": return addMonths(date, 3 * n);
+		case "yearly": return addMonths(date, 12 * n);
 	}
 }
-/** The next date on or after today that this item falls due. */
-function nextDue(r) {
-	let d = r.next_due;
-	const t = today();
-	for (let i = 0; d < t && i < 2e3; i++) d = advance(d, r.frequency);
-	return d;
+/** The first `count` dates on or after `from` in a schedule that starts at `start`. */
+function dueDates(start, f, from, count) {
+	let i = 0;
+	while (i < 2e3 && advance(start, f, i) < from) i++;
+	return Array.from({ length: count }, (_, k) => advance(start, f, i + k));
 }
 // src/lib/tracking.ts
 var median = (ns) => [...ns].sort((a, b) => a - b)[Math.floor(ns.length / 2)];
@@ -384,32 +422,24 @@ function detectPay(db) {
 function nextPayday(db) {
 	const t = today();
 	const set = db.recurring.filter((r) => r.active && r.kind === "income").sort((a, b) => b.amount - a.amount)[0];
-	if (set) {
-		let d = nextDue(set);
-		if (d <= t) d = advance(d, set.frequency);
-		return {
-			date: d,
-			source: "set",
-			name: set.name,
-			amount: set.amount,
-			frequency: set.frequency,
-			recurring: set
-		};
-	}
+	if (set) return {
+		date: dueDates(set.next_due, set.frequency, addDays(t, 1), 1)[0],
+		source: "set",
+		name: set.name,
+		amount: set.amount,
+		frequency: set.frequency,
+		recurring: set
+	};
 	const found = detectPay(db);
-	if (found) {
-		let d = found.last;
-		for (let i = 0; i < 200 && d <= t; i++) d = advance(d, found.frequency);
-		return {
-			date: d,
-			source: "detected",
-			name: found.name,
-			amount: found.amount,
-			frequency: found.frequency
-		};
-	}
+	if (found) return {
+		date: dueDates(found.last, found.frequency, addDays(t, 1), 1)[0],
+		source: "detected",
+		name: found.name,
+		amount: found.amount,
+		frequency: found.frequency
+	};
 	return {
-		date: addDays(addMonths(monthStart(t), 1), -1),
+		date: addMonths(monthStart(t), 1),
 		source: "month-end"
 	};
 }
@@ -419,15 +449,12 @@ function billsBefore(db, until) {
 	const out = [];
 	for (const r of db.recurring) {
 		if (!r.active || r.kind === "income") continue;
-		let d = nextDue(r);
-		if (d === t && db.transactions.some((x) => x.date === t && x.amount < 0 && Math.abs(-x.amount - r.amount) <= Math.max(1, r.amount * .05))) d = advance(d, r.frequency);
-		for (let i = 0; i < 60 && d < until; i++) {
-			out.push({
-				r,
-				due: d
-			});
-			d = advance(d, r.frequency);
-		}
+		const dates = dueDates(r.next_due, r.frequency, t, 60);
+		if (dates[0] === t && db.transactions.some((x) => x.date === t && x.amount < 0 && Math.abs(-x.amount - r.amount) <= Math.max(1, r.amount * .05))) dates.shift();
+		for (const due of dates) if (due < until) out.push({
+			r,
+			due
+		});
 	}
 	return out.sort((a, b) => a.due.localeCompare(b.due));
 }
@@ -441,6 +468,8 @@ function leftToSpend(db) {
 	const billsTotal = round2(sum(bills.map((b) => b.r.amount)));
 	const cardsOwed = round2(-sum(db.accounts.filter((a) => a.type === "credit" && a.balance < 0).map((a) => a.balance)));
 	const left = round2(cash - billsTotal - cardsOwed);
+	const billKeys = new Set(db.recurring.filter((r) => r.active && r.kind !== "income").map((r) => merchantKey(r.name)));
+	const spentToday = round2(-sum(db.transactions.filter((x) => x.date === t && isSpend(x) && !billKeys.has(merchantKey(x.description))).map((x) => x.amount)));
 	return {
 		pay,
 		days,
@@ -450,7 +479,8 @@ function leftToSpend(db) {
 		cardsOwed,
 		left,
 		perDay: round2(left / days),
-		spentToday: round2(spendIn(db.transactions, t, t))
+		spentToday,
+		todayAllowance: round2((left + spentToday) / days)
 	};
 }
 function budgetStatuses(db) {
@@ -480,18 +510,22 @@ function budgetStatuses(db) {
 var MAX_ROWS = 20;
 /** What the app does to freshly loaded data (see `reload` in store.tsx), without saving anything. */
 async function settle(raw) {
-	const sorted = new Map(smartSort(raw, false).map((t) => [t.id, t]));
-	const db = {
-		...raw,
-		transactions: raw.transactions.map((t) => sorted.get(t.id) ?? t)
-	};
+	let db = withTxns(raw, smartSort(raw, false));
 	for (const a of raw.accounts.filter(isEstimated)) {
-		db.transactions.push(...await newMirrors(db, a));
+		const mirrors = await newMirrors(db, a);
+		db = withTxns(db, [
+			...mirrors,
+			...absorb(db, a.id, mirrors),
+			...mirroredAsTransfers(db, mirrors)
+		]);
 		const balance = estimatedBalance(db, a.id);
-		db.accounts = db.accounts.map((x) => x.id === a.id ? {
-			...x,
-			balance
-		} : x);
+		db = {
+			...db,
+			accounts: db.accounts.map((x) => x.id === a.id ? {
+				...x,
+				balance
+			} : x)
+		};
 	}
 	return db;
 }
