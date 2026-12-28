@@ -65,7 +65,7 @@ const BRANDS = [
   B(/\bH3G\b|\bBT\b|VIRGIN MEDIA|\bSKY\b|TALKTALK|VODAFONE|\bEE\b|\bO2\b|THREE\b|GIFFGAFF|VOXI|\bID MOBILE|LEBARA|SMARTY|HYPEROPTIC|COMMUNITY FIBRE|WIFI|BROADBAND|TV LICEN/, '', 'Bills & utilities'),
   B(/INSURANCE|AVIVA|ADMIRAL|DIRECT LINE|\bAXA\b|\bLV=|HASTINGS DIRECT|STUDENT LOAN|\bSLC\b|HMRC/, '', 'Bills & utilities'),
   // housing
-  B(/COUNCIL|GOODLORD|OPENRENT|LETTING|LANDLORD|\bRENT\b|MORTGAGE|GROUND RENT|ESTATE AGENT/, '', 'Housing'),
+  B(/\bRIBBON\b/, 'Ribbon', 'Housing'), B(/COUNCIL|GOODLORD|OPENRENT|LETTING|LANDLORD|\bRENT\b|MORTGAGE|GROUND RENT|ESTATE AGENT/, '', 'Housing'),
   // subscriptions
   B(/NETFLIX/, 'Netflix', 'Subscriptions'), B(/SPOTIFY/, 'Spotify', 'Subscriptions'), B(/DISNEY ?\+|DISNEY PLUS/, 'Disney+', 'Subscriptions'),
   B(/APPLE\.COM|ITUNES|ICLOUD/, 'Apple', 'Subscriptions'),
