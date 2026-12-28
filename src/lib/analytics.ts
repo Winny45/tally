@@ -1,20 +1,24 @@
-import { merchantKey, merchantName, NON_SPEND } from './categories'
+import { merchantKey, merchantName, NON_SPEND, SHARED } from './categories'
 import type { Account, Frequency, Recurring, Tables, Txn } from './types'
 import { addDays, addMonths, daysBetween, fmtDate, monthStart, parseISO, round2, sum, today, weekStart } from './util'
 
 export const isSpend = (t: Txn) => t.amount < 0 && !NON_SPEND.has(t.category)
-export const isIncome = (t: Txn) => t.amount > 0 && !NON_SPEND.has(t.category)
+/** Someone paying you back their part of a household bill. */
+export const isShare = (t: Txn) => t.amount > 0 && SHARED.has(t.category)
+/** What counts towards spending: money out, less shares paid back. */
+export const isCost = (t: Txn) => isSpend(t) || isShare(t)
+export const isIncome = (t: Txn) => t.amount > 0 && !NON_SPEND.has(t.category) && !isShare(t)
 export const inRange = (t: Txn, from: string, to: string) => t.date >= from && t.date <= to
 
 export const spendIn = (txns: Txn[], from: string, to: string) =>
-  -sum(txns.filter(t => isSpend(t) && inRange(t, from, to)).map(t => t.amount))
+  -sum(txns.filter(t => isCost(t) && inRange(t, from, to)).map(t => t.amount))
 export const incomeIn = (txns: Txn[], from: string, to: string) =>
   sum(txns.filter(t => isIncome(t) && inRange(t, from, to)).map(t => t.amount))
 
 export function byCategory(txns: Txn[], from: string, to: string) {
   const m = new Map<string, number>()
-  for (const t of txns) if (isSpend(t) && inRange(t, from, to)) m.set(t.category || 'Other', (m.get(t.category || 'Other') ?? 0) - t.amount)
-  return [...m].map(([category, total]) => ({ category, total: round2(total) })).sort((a, b) => b.total - a.total)
+  for (const t of txns) if (isCost(t) && inRange(t, from, to)) m.set(t.category || 'Other', (m.get(t.category || 'Other') ?? 0) - t.amount)
+  return [...m].map(([category, total]) => ({ category, total: round2(total) })).filter(c => c.total > 0).sort((a, b) => b.total - a.total)
 }
 
 export type Granularity = 'day' | 'week' | 'month' | 'year'

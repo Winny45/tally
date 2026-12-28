@@ -44,6 +44,8 @@ new Intl.NumberFormat("en-GB", {
 var round2 = (n) => Math.round(n * 100) / 100 + 0;
 var sum = (ns) => ns.reduce((a, b) => a + b, 0);
 // src/lib/categories.ts
+/** Household costs people split: money coming in under these is someone paying their share, so it lowers the cost instead of being income. */
+var SHARED = /* @__PURE__ */ new Set(["Housing", "Bills & utilities"]);
 /** Money moved between your own accounts: not spending, not income. */
 var NON_SPEND = /* @__PURE__ */ new Set(["Transfers", "Savings & investments"]);
 var B = (re, name, category) => ({
@@ -246,7 +248,7 @@ function smartSort(db, resortAll) {
 	const bank = new Map(db.accounts.map((a) => [a.id, a.institution]));
 	const votes = /* @__PURE__ */ new Map();
 	for (const t of db.transactions) {
-		if (UNTAUGHT.has(t.category)) continue;
+		if (UNTAUGHT.has(t.category) || t.amount > 0 && SHARED.has(t.category)) continue;
 		const k = merchantKey(t.description);
 		const m = votes.get(k) ?? /* @__PURE__ */ new Map();
 		m.set(t.category, (m.get(t.category) ?? 0) + 1);
@@ -265,6 +267,12 @@ function smartSort(db, resortAll) {
 		else if (resortAll && (WEAK.has(t.category) || t.category === "Transfers" || !WEAK.has(rule))) next.set(t.id, rule);
 	}
 	const cat = (t) => next.get(t.id) ?? t.category;
+	const bills = db.transactions.filter((t) => t.amount < 0 && SHARED.has(cat(t)));
+	for (const t of db.transactions) {
+		if (t.amount < 5 || !WEAK.has(cat(t))) continue;
+		const bill = bills.find((b) => (t.category === "" || b.category === "") && Math.abs(-b.amount / 2 - t.amount) < .011 && Math.abs(daysBetween(b.date, t.date)) <= 10);
+		if (bill) next.set(t.id, cat(bill));
+	}
 	const ins = /* @__PURE__ */ new Map();
 	for (const t of db.transactions) if (t.amount > 0 && WEAK.has(cat(t))) ins.set(t.amount.toFixed(2), [...ins.get(t.amount.toFixed(2)) ?? [], t]);
 	const used = /* @__PURE__ */ new Set();
@@ -371,15 +379,19 @@ var withTxns = (db, rows) => ({
 });
 // src/lib/analytics.ts
 var isSpend = (t) => t.amount < 0 && !NON_SPEND.has(t.category);
-var isIncome = (t) => t.amount > 0 && !NON_SPEND.has(t.category);
+/** Someone paying you back their part of a household bill. */
+var isShare = (t) => t.amount > 0 && SHARED.has(t.category);
+/** What counts towards spending: money out, less shares paid back. */
+var isCost = (t) => isSpend(t) || isShare(t);
+var isIncome = (t) => t.amount > 0 && !NON_SPEND.has(t.category) && !isShare(t);
 var inRange = (t, from, to) => t.date >= from && t.date <= to;
 function byCategory(txns, from, to) {
 	const m = /* @__PURE__ */ new Map();
-	for (const t of txns) if (isSpend(t) && inRange(t, from, to)) m.set(t.category || "Other", (m.get(t.category || "Other") ?? 0) - t.amount);
+	for (const t of txns) if (isCost(t) && inRange(t, from, to)) m.set(t.category || "Other", (m.get(t.category || "Other") ?? 0) - t.amount);
 	return [...m].map(([category, total]) => ({
 		category,
 		total: round2(total)
-	})).sort((a, b) => b.total - a.total);
+	})).filter((c) => c.total > 0).sort((a, b) => b.total - a.total);
 }
 var cashAvailable = (accounts) => round2(sum(accounts.filter((a) => a.type === "current" || a.type === "cash").map((a) => a.balance)));
 /** The date `n` periods after `date`. Counting from the original date keeps a bill due on the 31st from slipping to the 28th for good. */

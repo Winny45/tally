@@ -8,6 +8,7 @@
 //   CRON_SECRET     optional; lets a scheduled job sync every user (send it as the x-cron-secret header)
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
+import { earlyCopies } from './copies.ts'
 
 const env = (k: string) => Deno.env.get(k) ?? ''
 const LIVE = env('TRUELAYER_ENV') === 'live'
@@ -42,7 +43,7 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
-interface Conn { id: string; user_id: string; access_token: string; refresh_token: string | null; expires_at: string; last_synced: string | null }
+interface Conn { id: string; user_id: string; provider_name: string; created_at: string; access_token: string; refresh_token: string | null; expires_at: string; last_synced: string | null }
 
 async function token(params: Record<string, string>) {
   const res = await fetch(`${AUTH}/connect/token`, {
@@ -70,7 +71,7 @@ function friendlyName(it: Record<string, any>, kind: 'accounts' | 'cards') {
   return bank ? `${bank} ${type}` : it.display_name ?? 'Account'
 }
 
-async function syncConnection(admin: SupabaseClient, c: Conn): Promise<number> {
+async function syncConnection(admin: SupabaseClient, c: Conn): Promise<{ added: number; replaced: string[] }> {
   let access = c.access_token
   if (Date.parse(c.expires_at) < Date.now() + 60_000) {
     if (!c.refresh_token) throw new Error('access expired — link the bank again')
@@ -81,22 +82,27 @@ async function syncConnection(admin: SupabaseClient, c: Conn): Promise<number> {
       expires_at: new Date(Date.now() + t.expires_in * 1000).toISOString(),
     }).eq('id', c.id)
   }
-  // First run pulls a year; later runs re-read the last 10 days to catch late-settling payments.
-  const from = day(new Date(c.last_synced ? Date.parse(c.last_synced) - 10 * 86400_000 : Date.now() - 365 * 86400_000))
   const to = day(new Date())
   const now = new Date().toISOString()
-  let added = 0
+  let added = 0, refused = 0
 
   for (const kind of ['accounts', 'cards'] as const) {
     let items: Record<string, any>[] = []
-    try { items = await get(`/${kind}`, access) } catch { continue } // many banks expose only one of the two
+    try { items = await get(`/${kind}`, access) } catch (e) {
+      if (++refused === 2) throw e // neither works, so the link itself has stopped working
+      continue // many banks expose only one of the two
+    }
     for (const it of items) {
       const extId = `tl:${it.account_id ?? it.card_id}`
       const itemPath = `/${kind}/${it.account_id ?? it.card_id}`
       const bal = (await get(`${itemPath}/balance`, access).catch(() => []))[0]
       // Card balances are reported as the amount owed, so they count against net worth.
       const balance = bal ? (kind === 'cards' ? -Number(bal.current) : Number(bal.current)) : null
-      const { data: existing } = await admin.from('accounts').select('id').eq('user_id', c.user_id).eq('external_id', extId).maybeSingle()
+      const { data: existing } = await admin.from('accounts').select('id, last_synced').eq('user_id', c.user_id).eq('external_id', extId).maybeSingle()
+      // An account's first run pulls a year; later runs re-read the last 10 days to catch late-settling payments.
+      // This goes by the account, not the link, so linking a bank again carries on where the old link stopped.
+      const since = existing?.last_synced
+      const from = day(new Date(since ? Date.parse(since) - 10 * 86400_000 : Date.now() - 365 * 86400_000))
       let accountId = existing?.id as string | undefined
       if (accountId) {
         await admin.from('accounts').update({ ...(balance !== null ? { balance } : {}), last_synced: now, connection_id: c.id, source: 'bank' }).eq('id', accountId)
@@ -118,27 +124,70 @@ async function syncConnection(admin: SupabaseClient, c: Conn): Promise<number> {
         amount: kind === 'cards' ? -Number(t.amount) : Number(t.amount), // card purchases arrive as positive numbers
         description: t.merchant_name || t.description || 'Transaction',
       }))
-      for (let i = 0; i < rows.length; i += 500) {
+      const start = rows.reduce((d, r) => (r.date < d ? r.date : d), from)
+      const { data: saved, error: savedError } = await admin.from('transactions').select('id, external_id, date, amount, description, category, notes')
+        .eq('user_id', c.user_id).eq('account_id', accountId).eq('source', 'bank').gte('date', day(new Date(Date.parse(start) - 5 * 86400_000))).order('date', { ascending: false })
+      if (savedError) throw savedError
+      const copies = earlyCopies([...rows, ...(saved ?? [])])
+      const keep = rows.filter(r => !copies.has(r.external_id))
+      for (let i = 0; i < keep.length; i += 500) {
         // ignoreDuplicates keeps any category or note already edited in the app.
-        const { data, error } = await admin.from('transactions').upsert(rows.slice(i, i + 500), { onConflict: 'user_id,external_id', ignoreDuplicates: true }).select('id')
+        const { data, error } = await admin.from('transactions').upsert(keep.slice(i, i + 500), { onConflict: 'user_id,external_id', ignoreDuplicates: true }).select('id')
         if (error) throw error
         added += data?.length ?? 0
       }
+      for (const old of (saved ?? []).filter(t => copies.has(t.external_id))) await replaceCopy(admin, c.user_id, old, copies.get(old.external_id)!)
     }
   }
   await admin.from('bank_connections').update({ last_synced: now, status: 'ok' }).eq('id', c.id)
-  return added
+  return { added, replaced: await clearReplacedLinks(admin, c) }
+}
+
+/** The settled entry takes over from its early copy, along with any category, note or receipt given to the copy. */
+async function replaceCopy(admin: SupabaseClient, userId: string, copy: { id: string; category: string; notes: string }, settledId: string) {
+  const { data: settled, error } = await admin.from('transactions').select('id, category, notes').eq('user_id', userId).eq('external_id', settledId).maybeSingle()
+  if (error) throw error
+  if (!settled) return
+  const carry = { ...(!settled.category && copy.category ? { category: copy.category } : {}), ...(!settled.notes && copy.notes ? { notes: copy.notes } : {}) }
+  if (Object.keys(carry).length) {
+    const { error: e } = await admin.from('transactions').update(carry).eq('id', settled.id)
+    if (e) throw e
+  }
+  const { error: moved } = await admin.from('receipts').update({ transaction_id: settled.id }).eq('transaction_id', copy.id)
+  if (moved) throw moved
+  const { error: removed } = await admin.from('transactions').delete().eq('id', copy.id)
+  if (removed) throw removed
+}
+
+/** Linking a bank again makes a new link that takes over its accounts. Older links to that bank left with no accounts are cleared. */
+async function clearReplacedLinks(admin: SupabaseClient, c: Conn): Promise<string[]> {
+  const { data: older } = await admin.from('bank_connections').select('id, last_synced').eq('user_id', c.user_id).eq('provider_name', c.provider_name).lt('created_at', c.created_at)
+  const gone: string[] = []
+  for (const o of older ?? []) {
+    if (!o.last_synced) continue // never synced, so it hasn't been replaced: it may hold a different login
+    const { data: left, error } = await admin.from('accounts').select('id').eq('connection_id', o.id)
+    if (error || left.length) continue
+    const { error: failed } = await admin.from('bank_connections').delete().eq('id', o.id)
+    if (!failed) gone.push(o.id)
+  }
+  return gone
 }
 
 async function syncAll(admin: SupabaseClient, userId?: string) {
   let q = admin.from('bank_connections').select('*')
   if (userId) q = q.eq('user_id', userId)
-  const { data: conns, error } = await q
+  const { data: conns, error } = await q.order('created_at', { ascending: false }) // newest first, so a replaced link is cleared before it is tried
   if (error) throw error
   let added = 0
   const errors: string[] = []
+  const replaced = new Set<string>()
   for (const c of (conns ?? []) as Conn[]) {
-    try { added += await syncConnection(admin, c) }
+    if (replaced.has(c.id)) continue
+    try {
+      const res = await syncConnection(admin, c)
+      added += res.added
+      res.replaced.forEach(id => replaced.add(id))
+    }
     catch (e) {
       errors.push((e as Error).message)
       await admin.from('bank_connections').update({ status: 'error' }).eq('id', c.id)

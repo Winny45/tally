@@ -1,4 +1,4 @@
-import { byCategory, cashAvailable, dueDates, isIncome, isSpend, paySchedule } from './analytics'
+import { byCategory, cashAvailable, dueDates, isCost, isIncome, isShare, isSpend, paySchedule } from './analytics'
 import { merchantKey, merchantName } from './categories'
 import { isEstimated } from './estimated'
 import type { Account, Budget, Frequency, Recurring, Tables, Txn } from './types'
@@ -150,8 +150,8 @@ export function suggestBudgets(db: Tables): { category: string; monthly_limit: n
 
 export interface MonthPoint { key: string; label: string; from: string; to: string; spend: number; received: number; count: number }
 
-/** Money out (and in) per month for the matching transactions, oldest first, ending with this month. */
-export function monthlySeries(txns: Txn[], match: (t: Txn) => boolean, months = 12): MonthPoint[] {
+/** Money out (and in; `net` takes shares paid back off the money out) per month for the matching transactions, oldest first, ending with this month. */
+export function monthlySeries(txns: Txn[], match: (t: Txn) => boolean, months = 12, net = false): MonthPoint[] {
   const m0 = monthStart(today())
   const out: MonthPoint[] = []
   for (let i = months - 1; i >= 0; i--) {
@@ -159,7 +159,7 @@ export function monthlySeries(txns: Txn[], match: (t: Txn) => boolean, months = 
     const list = txns.filter(t => t.date >= from && t.date <= to && match(t))
     out.push({
       key: from, label: fmtDate(from, { month: 'short' }), from, to, count: list.length,
-      spend: round2(-sum(list.filter(t => t.amount < 0).map(t => t.amount))), received: round2(sum(list.filter(t => t.amount > 0).map(t => t.amount))),
+      spend: round2(-sum(list.filter(t => t.amount < 0 || (net && isShare(t))).map(t => t.amount))), received: round2(sum(list.filter(t => t.amount > 0).map(t => t.amount))),
     })
   }
   return out
@@ -173,7 +173,7 @@ export function averageOf(series: MonthPoint[]) {
   return span.length ? round2(sum(span.map(p => p.spend)) / span.length) : 0
 }
 
-export const inCategory = (category: string) => (t: Txn) => isSpend(t) && (t.category || 'Other') === category
+export const inCategory = (category: string) => (t: Txn) => isCost(t) && (t.category || 'Other') === category
 export const atMerchant = (key: string) => (t: Txn) => merchantKey(t.description) === key
 
 export function topMerchants(txns: Txn[], match: (t: Txn) => boolean, since: string, n = 8) {

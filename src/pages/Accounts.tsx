@@ -127,7 +127,7 @@ export default function Accounts() {
   const [chaseModal, setChaseModal] = useState<Account | null | 'new'>(null)
 
   const loadConns = () => bank.connections().then(r => { setConns(r.connections); setConnErr('') }).catch(e => setConnErr((e as Error).message))
-  useEffect(() => { if (s.mode === 'cloud') void loadConns() }, [s.mode, db.accounts.length])
+  useEffect(() => { if (s.mode === 'cloud') void loadConns() }, [s.mode, db.accounts.length, s.syncing])
 
   const connect = async () => {
     if (s.mode === 'local') return setLocalInfo(true)

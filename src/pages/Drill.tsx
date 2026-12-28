@@ -26,7 +26,7 @@ export function CategoryDetail() {
   const navigate = useNavigate()
   const [budgetOpen, setBudgetOpen] = useState(false)
   const match = useMemo(() => inCategory(category), [category])
-  const series = useMemo(() => monthlySeries(db.transactions, match), [db.transactions, match])
+  const series = useMemo(() => monthlySeries(db.transactions, match, 12, true), [db.transactions, match])
   const avg = averageOf(series), now = series[series.length - 1].spend
   const shops = useMemo(() => topMerchants(db.transactions, match, addMonths(monthStart(today()), -11)), [db.transactions, match])
   const txns = useMemo(() => db.transactions.filter(t => (t.category || 'Other') === category), [db.transactions, category])

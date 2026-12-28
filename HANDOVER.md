@@ -56,7 +56,7 @@ Categories are worked out from merchant rules (`src/lib/categories.ts`). Changin
 ## Running and deploying
 - Local with real data: launch setting `tally` in `../.claude/launch.json` (port 5183), then sign in.
 - Local demo, no cloud: launch setting `tally-demo` (port 5184), then "Load demo data".
-- Checks: `npx tsc -b`, `npm run lint`, `npm run build`, `npm test` (the Jarvis summary, on made-up data; it also fails if `summary.js` is out of date).
+- Checks: `npx tsc -b`, `npm run lint`, `npm run build`, `npm test` (the Jarvis summary, the bank function and shared bills, on made-up data; it also fails if `summary.js` is out of date).
 - Publish the site: commit and push to `main`; GitHub Actions builds it.
 - Bank function: `npx supabase functions deploy bank --no-verify-jwt --remote=agxptbabgtnbgmqdabxq --yes` (the Supabase CLI is logged in on this PC).
 - Jarvis summary: its table is already set up (on a new database, run the "Jarvis link" section at the end of `supabase/schema.sql` in the SQL Editor). After any change to the calculations it uses: `npm run build:summary`, then `npx supabase functions deploy jarvis-summary --no-verify-jwt --remote=agxptbabgtnbgmqdabxq --yes`.
@@ -72,5 +72,8 @@ Categories are worked out from merchant rules (`src/lib/categories.ts`). Changin
 - Not yet confirmed with real data: the four-tab redesign, the estimated Chase screens, and the TfL CSV import (built from TfL's documented layout; no real file tested).
 - The Jarvis summary is deployed and turns away bad keys, but its figures haven't been compared with Home using a real key yet.
 - Payday is detected from regular income over £100; transfers from people don't count. If none is found, left to spend runs to the month end until the owner sets a payday.
+- NatWest lists some card payments twice, early and settled. The bank function keeps the settled one (`supabase/functions/bank/copies.ts`).
+- Linking a bank again clears its old link once the new one has taken over the accounts. Tested on made-up data only; it relies on TrueLayer giving the accounts the same ids.
+- Money in under Housing or Bills & utilities counts as someone's share: it lowers that cost and isn't income.
 - Spending on the Chase card itself is invisible; only transfers and imported TfL top-ups are seen.
 - Possible next steps the owner raised: a Chase PDF statement importer (Chase UK only exports PDFs), and reading Chase purchase notifications on Android.

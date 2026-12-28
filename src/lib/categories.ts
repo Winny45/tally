@@ -18,6 +18,8 @@ export const CATEGORY_META: Record<string, { icon: string; hue: number }> = {
 }
 export const metaFor = (category: string) => CATEGORY_META[category] ?? CATEGORY_META.Other
 
+/** Household costs people split: money coming in under these is someone paying their share, so it lowers the cost instead of being income. */
+export const SHARED = new Set(['Housing', 'Bills & utilities'])
 /** Money moved between your own accounts: not spending, not income. */
 export const NON_SPEND = new Set(['Transfers', 'Savings & investments'])
 
@@ -161,7 +163,7 @@ export function smartSort(db: Tables, resortAll: boolean): Txn[] {
   const bank = new Map(db.accounts.map(a => [a.id, a.institution]))
   const votes = new Map<string, Map<string, number>>()
   for (const t of db.transactions) {
-    if (UNTAUGHT.has(t.category)) continue
+    if (UNTAUGHT.has(t.category) || (t.amount > 0 && SHARED.has(t.category))) continue // a housemate's share says nothing about their other payments
     const k = merchantKey(t.description)
     const m = votes.get(k) ?? new Map<string, number>()
     m.set(t.category, (m.get(t.category) ?? 0) + 1)
@@ -180,8 +182,15 @@ export function smartSort(db: Tables, resortAll: boolean): Txn[] {
     else if (t.category === 'Income' && rule === 'People') continue // you marked this as pay
     else if (resortAll && (WEAK.has(t.category) || t.category === 'Transfers' || !WEAK.has(rule))) next.set(t.id, rule)
   }
-  // Transfer pairs across your own accounts
   const cat = (t: Txn) => next.get(t.id) ?? t.category
+  // Exactly half of a household bill arriving around when it was paid is a housemate's share
+  const bills = db.transactions.filter(t => t.amount < 0 && SHARED.has(cat(t)))
+  for (const t of db.transactions) {
+    if (t.amount < 5 || !WEAK.has(cat(t))) continue
+    const bill = bills.find(b => (t.category === '' || b.category === '') && Math.abs(-b.amount / 2 - t.amount) < 0.011 && Math.abs(daysBetween(b.date, t.date)) <= 10)
+    if (bill) next.set(t.id, cat(bill))
+  }
+  // Transfer pairs across your own accounts
   const ins = new Map<string, Txn[]>()
   for (const t of db.transactions) if (t.amount > 0 && WEAK.has(cat(t))) ins.set(t.amount.toFixed(2), [...(ins.get(t.amount.toFixed(2)) ?? []), t])
   const used = new Set<string>()
