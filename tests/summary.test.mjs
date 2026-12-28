@@ -120,7 +120,7 @@ test('bills: today to 31 days ahead, soonest first, at most 20, without paid-tod
     bill('Paid today', 30, '2026-03-10', { frequency: 'yearly' }), bill('Cancelled', 5, '2026-03-12', { active: false }), bill('Pay', 900, '2026-03-28', { kind: 'income' })] })
   const s = await read(connect(ANN))
   assert.deepEqual(s.bills.map(b => [b.name, b.due]), [['Due today', '2026-03-10'], ['Last day', '2026-04-10']])
-  assert.equal(s.payday, '2026-03-28')
+  assert.equal(s.payday, '2026-03-27') // the 28th is a Saturday, so monthly pay comes the Friday before
   own(ANN, { recurring: Array.from({ length: 30 }, (_, i) => bill(`B${i}`, 1, '2026-03-15')) })
   assert.equal((await read(connect(ANN))).bills.length, 20)
 })

@@ -129,6 +129,7 @@ var BRANDS = [
 	B(/\bEDF\b|E\.?ON\b|\bOVO\b|SCOTTISH ?POWER|\bSSE\b|SHELL ENERGY|BULB|UTILITA|WATER\b|ANGLIAN|SEVERN TRENT|THAMES WATER/, "", "Bills & utilities"),
 	B(/\bH3G\b|\bBT\b|VIRGIN MEDIA|\bSKY\b|TALKTALK|VODAFONE|\bEE\b|\bO2\b|THREE\b|GIFFGAFF|VOXI|\bID MOBILE|LEBARA|SMARTY|HYPEROPTIC|COMMUNITY FIBRE|WIFI|BROADBAND|TV LICEN/, "", "Bills & utilities"),
 	B(/INSURANCE|AVIVA|ADMIRAL|DIRECT LINE|\bAXA\b|\bLV=|HASTINGS DIRECT|STUDENT LOAN|\bSLC\b|HMRC/, "", "Bills & utilities"),
+	B(/\bRIBBON\b/, "Ribbon", "Housing"),
 	B(/COUNCIL|GOODLORD|OPENRENT|LETTING|LANDLORD|\bRENT\b|MORTGAGE|GROUND RENT|ESTATE AGENT/, "", "Housing"),
 	B(/NETFLIX/, "Netflix", "Subscriptions"),
 	B(/SPOTIFY/, "Spotify", "Subscriptions"),
@@ -142,7 +143,8 @@ var BRANDS = [
 	B(/GOOGLE ?PLAY|GOOGLE \*|GOOGLE G /, "Google Play", "Entertainment"),
 	B(/STEAM|PLAYSTATION|XBOX|NINTENDO|EPIC GAMES|RIOT ?GAMES|BLIZZARD|ENEBA|\bCDKEYS|\bG2A\b|HUMBLE ?BUNDLE/, "", "Entertainment"),
 	B(/CINEMA|ODEON|\bVUE\b|CINEWORLD|PICTUREHOUSE|EVERYMAN|TICKETMASTER|TICKET|EVENTBRITE|\bDICE\b|SKIDDLE|FATSOMA|THEATRE|MUSEUM|MUSEO|PALACIO|CATEDRAL|BOWLING|ARCADE|ESCAPE ROOM|\bZOO\b/, "", "Entertainment"),
-	B(/PUREGYM/, "PureGym", "Health & fitness"),
+	B(/PURE ?GYM/, "PureGym", "Health & fitness"),
+	B(/THE GYM (LT|GROUP)/, "The Gym Group", "Health & fitness"),
 	B(/THE GYM|GYM\b|FITNESS|SPORTS CENTRE|LEISURE|TENNIS|PADEL|\bGOLF\b|KORFBALL|FOOTBALL|FOOTY|CLIMBING|URBAN JUNGLE|PLAYTOMIC|SWIM|YOGA|MYPROTEIN|BULK POWDERS|HOLLAND ?& ?BARRETT/, "", "Health & fitness"),
 	B(/BOOTS\b|SUPERDRUG|PHARMACY|CHEMIST|DENTAL|DENTIST|OPTICIAN|SPECSAVERS|VISION EXPRESS|\bNHS\b|BARBER|HAIR|SALON/, "", "Health & fitness"),
 	B(/AIRBNB/, "Airbnb", "Travel"),
@@ -211,6 +213,7 @@ function categorise(description, amount, institution = "") {
 	if (TRANSFER.test(s)) return "Transfers";
 	const person = PERSON_PAYMENT.test(s);
 	const own = institution.toUpperCase();
+	if (BANKS.some((b) => s.trim() === b && !own.includes(b))) return "Transfers";
 	if (person && BANKS.some((b) => s.includes(b) && !own.includes(b))) return "Transfers";
 	const brand = BRANDS.find((b) => b.re.test(s));
 	if (brand) return brand.category;
@@ -226,6 +229,12 @@ var WEAK = /* @__PURE__ */ new Set([
 	"Income",
 	"People"
 ]);
+/** Categories that teach nothing about a merchant. Income does: it is how an employer paid like a person stays marked as pay. */
+var UNTAUGHT = /* @__PURE__ */ new Set([
+	"",
+	"Other",
+	"People"
+]);
 /**
 * Sorts transactions that need it and returns the ones that changed.
 * - New (blank) transactions follow what you chose before for the same merchant, then the rules.
@@ -237,7 +246,7 @@ function smartSort(db, resortAll) {
 	const bank = new Map(db.accounts.map((a) => [a.id, a.institution]));
 	const votes = /* @__PURE__ */ new Map();
 	for (const t of db.transactions) {
-		if (WEAK.has(t.category)) continue;
+		if (UNTAUGHT.has(t.category)) continue;
 		const k = merchantKey(t.description);
 		const m = votes.get(k) ?? /* @__PURE__ */ new Map();
 		m.set(t.category, (m.get(t.category) ?? 0) + 1);
@@ -245,13 +254,14 @@ function smartSort(db, resortAll) {
 	}
 	const learned = (t) => {
 		const m = votes.get(merchantKey(t.description));
-		return m ? [...m].sort((a, b) => b[1] - a[1])[0][0] : null;
+		return m ? [...m].filter(([c]) => c !== "Income" || t.amount > 0).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null : null;
 	};
 	const next = /* @__PURE__ */ new Map();
 	for (const t of db.transactions) {
 		if (t.source === "mirror" || t.source === "adjustment" || t.source === "tfl") continue;
 		const rule = categorise(t.description, t.amount, bank.get(t.account_id));
 		if (t.category === "") next.set(t.id, rule === "Transfers" ? rule : learned(t) ?? rule);
+		else if (t.category === "Income" && rule === "People") continue;
 		else if (resortAll && (WEAK.has(t.category) || t.category === "Transfers" || !WEAK.has(rule))) next.set(t.id, rule);
 	}
 	const cat = (t) => next.get(t.id) ?? t.category;
@@ -389,6 +399,29 @@ function dueDates(start, f, from, count) {
 	while (i < 2e3 && advance(start, f, i) < from) i++;
 	return Array.from({ length: count }, (_, k) => advance(start, f, i + k));
 }
+/** The next `count` dates on or after `from` (and before `until`) that a regular income arrives. Monthly pay due on a weekend comes the Friday before. */
+function payDates(r, from, count, until = "9999") {
+	const friday = (d) => {
+		const day = parseISO(d).getDay();
+		return r.frequency !== "monthly" ? d : day === 6 ? addDays(d, -1) : day === 0 ? addDays(d, -2) : d;
+	};
+	return dueDates(r.next_due, r.frequency, from, count + 1).filter((d) => d < until).map(friday).filter((d) => d >= from).slice(0, count);
+}
+var sameName = (a, b) => a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
+/**
+* Every payday to come, soonest first. A change in pay is a second income with the same name and a later first
+* date: the old amount applies until then, and the new one from then on.
+*/
+function paySchedule(recurring, from, count) {
+	const pay = recurring.filter((r) => r.active && r.kind === "income");
+	return pay.flatMap((r) => {
+		const until = pay.filter((o) => sameName(o, r) && o.next_due > r.next_due).map((o) => o.next_due).sort()[0];
+		return payDates(r, from, count, until).map((date) => ({
+			r,
+			date
+		}));
+	}).sort((a, b) => a.date.localeCompare(b.date)).slice(0, count);
+}
 // src/lib/tracking.ts
 var median = (ns) => [...ns].sort((a, b) => a - b)[Math.floor(ns.length / 2)];
 /** Regular pay spotted in the transactions: the biggest income that repeats roughly monthly, four-weekly or weekly. */
@@ -421,9 +454,10 @@ function detectPay(db) {
 /** The next date strictly after today that money is expected in. */
 function nextPayday(db) {
 	const t = today();
-	const set = db.recurring.filter((r) => r.active && r.kind === "income").sort((a, b) => b.amount - a.amount)[0];
+	const next = [...new Set(db.recurring.map((r) => r.name.trim().toLowerCase()))].flatMap((n) => paySchedule(db.recurring.filter((r) => r.name.trim().toLowerCase() === n), addDays(t, 1), 1)).sort((a, b) => b.r.amount - a.r.amount)[0];
+	const set = next?.r;
 	if (set) return {
-		date: dueDates(set.next_due, set.frequency, addDays(t, 1), 1)[0],
+		date: next.date,
 		source: "set",
 		name: set.name,
 		amount: set.amount,
