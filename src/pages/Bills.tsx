@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { CategorySelect, CatIcon, Chips, Empty, Field, Modal, num } from '../components/ui'
-import { detectRecurring, monthlyCost, nextDue } from '../lib/analytics'
+import { detectRecurring, monthlyCost, nextDue, paySchedule } from '../lib/analytics'
 import { useStore } from '../lib/store'
 import type { Frequency, Recurring, RecurringKind } from '../lib/types'
 import { daysBetween, fmtDay, money, money0, sum, today, uid } from '../lib/util'
@@ -46,11 +46,30 @@ export function BillsSection() {
   const out = db.recurring.filter(r => r.active && r.kind !== 'income')
   const monthly = sum(out.map(monthlyCost))
   const found = useMemo(() => detectRecurring(db), [db])
-  const rows = db.recurring.filter(r => r.kind === kind).map(r => ({ r, due: nextDue(r) })).sort((a, b) => a.due.localeCompare(b.due))
+  const schedule = paySchedule(db.recurring, today(), 400)
+  const rows = db.recurring.filter(r => r.kind === kind).map(r => ({ r, due: r.kind === 'income' && r.active ? schedule.find(p => p.r.id === r.id)?.date ?? '' : nextDue(r) })).sort((a, b) => a.due.localeCompare(b.due))
   const dueSoon = out.map(r => ({ r, due: nextDue(r) })).filter(x => daysBetween(today(), x.due) <= 30)
+
+  const paydays = schedule.slice(0, 5)
 
   return (
     <>
+      {paydays.length > 0 && (
+        <div className="card">
+          <h2>Upcoming paydays</h2>
+          <ul className="list">{paydays.map(({ r, date }) => {
+            const days = daysBetween(today(), date)
+            return (
+              <li key={r.id + date} className="click" onClick={() => setEditing(r)}>
+                <CatIcon category="Income" />
+                <div className="row-main"><b>{fmtDay(date)}</b><small>{r.name}{days > 0 && ` · in ${days} day${days === 1 ? '' : 's'}`}</small></div>
+                <span className="num good">≈ {money0(r.amount)}</span>
+              </li>
+            )
+          })}</ul>
+          <p className="muted" style={{ fontSize: '0.85rem', marginTop: 10 }}>Monthly pay due on a weekend is shown on the Friday before. Tap one to change the day or amount. If your pay is going to change, add the new amount as income with the same name and its first date.</p>
+        </div>
+      )}
       <div className="card">
         <div className="card-head"><div><h2>Regular payments</h2><small className="muted">{out.length} tracked · {money0(monthly * 12)} a year</small></div>
           <button onClick={() => setEditing({ kind })}>+ Add</button></div>
@@ -82,7 +101,7 @@ export function BillsSection() {
               <CatIcon category={r.kind === 'income' ? 'Income' : r.category} />
               <div className="row-main">
                 <b>{r.name}</b>
-                <small>{r.active ? `Next ${fmtDay(due)}` : 'Cancelled'} · {FREQS.find(f => f[0] === r.frequency)?.[1]}{r.frequency !== 'monthly' && ` · ${money(monthlyCost(r))}/mo`}</small>
+                <small>{!r.active ? 'Cancelled' : due ? `Next ${fmtDay(due)}` : 'Replaced by a newer amount'} · {FREQS.find(f => f[0] === r.frequency)?.[1]}{r.frequency !== 'monthly' && ` · ${money(monthlyCost(r))}/mo`}</small>
               </div>
               {!r.active && <span className="badge">Inactive</span>}
               <span className={`num ${r.kind === 'income' ? 'good' : ''}`}>{money(r.amount)}</span>
