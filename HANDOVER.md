@@ -14,7 +14,7 @@ A personal money tracker for phone, desktop and web: one installable web app (PW
 |---|---|
 | Data, login, receipt photos | Supabase project `agxptbabgtnbgmqdabxq` (free tier, eu-west-1). Tables and security rules: `supabase/schema.sql` |
 | Bank link and sync | Supabase edge function `bank` (`supabase/functions/bank/index.ts`) |
-| Jarvis summary (built, not live yet) | Supabase edge function `jarvis-summary`. Read-only: left to spend, payday, bills due in the next 31 days, budgets. Opened by a key made in Settings; table `jarvis_keys` keeps only the key's SHA-256 hash |
+| Jarvis summary | Supabase edge function `jarvis-summary`. Read-only: left to spend, payday, bills due in the next 31 days, budgets. Opened by a key made in Settings; table `jarvis_keys` keeps only the key's SHA-256 hash |
 | Background refresh | `.github/workflows/keep-alive.yml`: every 6 hours it syncs all linked banks and keeps the free project from pausing |
 | Site build values | GitHub repo variables `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (publishable key only) |
 | Local settings | `.env.local` (git-ignored). `.env.demo.local` runs a cloud-free demo copy |
@@ -59,7 +59,7 @@ Categories are worked out from merchant rules (`src/lib/categories.ts`). Changin
 - Checks: `npx tsc -b`, `npm run lint`, `npm run build`, `npm test` (the Jarvis summary, on made-up data; it also fails if `summary.js` is out of date).
 - Publish the site: commit and push to `main`; GitHub Actions builds it.
 - Bank function: `npx supabase functions deploy bank --no-verify-jwt --remote=agxptbabgtnbgmqdabxq --yes` (the Supabase CLI is logged in on this PC).
-- Jarvis summary, first time: run the "Jarvis link" section at the end of `supabase/schema.sql` in the SQL Editor. Then, and after any change to the calculations it uses: `npm run build:summary`, then `npx supabase functions deploy jarvis-summary --no-verify-jwt --remote=agxptbabgtnbgmqdabxq --yes`.
+- Jarvis summary: its table is already set up (on a new database, run the "Jarvis link" section at the end of `supabase/schema.sql` in the SQL Editor). After any change to the calculations it uses: `npm run build:summary`, then `npx supabase functions deploy jarvis-summary --no-verify-jwt --remote=agxptbabgtnbgmqdabxq --yes`.
 - Commits carry no Co-Authored-By line.
 
 ## If something breaks
@@ -70,7 +70,7 @@ Categories are worked out from merchant rules (`src/lib/categories.ts`). Changin
 
 ## Open items and limits
 - Not yet confirmed with real data: the four-tab redesign, the estimated Chase screens, and the TfL CSV import (built from TfL's documented layout; no real file tested).
-- The Jarvis summary has only been tested on made-up data against a stand-in database, not on Supabase itself.
+- The Jarvis summary is deployed and turns away bad keys, but its figures haven't been compared with Home using a real key yet.
 - Payday is detected from regular income over £100; transfers from people don't count. If none is found, left to spend runs to the month end until the owner sets a payday.
 - Spending on the Chase card itself is invisible; only transfers and imported TfL top-ups are seen.
 - Possible next steps the owner raised: a Chase PDF statement importer (Chase UK only exports PDFs), and reading Chase purchase notifications on Android.
