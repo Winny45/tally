@@ -65,7 +65,7 @@ const BRANDS = [
   B(/\bH3G\b|\bBT\b|VIRGIN MEDIA|\bSKY\b|TALKTALK|VODAFONE|\bEE\b|\bO2\b|THREE\b|GIFFGAFF|VOXI|\bID MOBILE|LEBARA|SMARTY|HYPEROPTIC|COMMUNITY FIBRE|WIFI|BROADBAND|TV LICEN/, '', 'Bills & utilities'),
   B(/INSURANCE|AVIVA|ADMIRAL|DIRECT LINE|\bAXA\b|\bLV=|HASTINGS DIRECT|STUDENT LOAN|\bSLC\b|HMRC/, '', 'Bills & utilities'),
   // housing
-  B(/COUNCIL|GOODLORD|OPENRENT|LETTING|LANDLORD|\bRENT\b|MORTGAGE|GROUND RENT|ESTATE AGENT/, '', 'Housing'),
+  B(/\bRIBBON\b/, 'Ribbon', 'Housing'), B(/COUNCIL|GOODLORD|OPENRENT|LETTING|LANDLORD|\bRENT\b|MORTGAGE|GROUND RENT|ESTATE AGENT/, '', 'Housing'),
   // subscriptions
   B(/NETFLIX/, 'Netflix', 'Subscriptions'), B(/SPOTIFY/, 'Spotify', 'Subscriptions'), B(/DISNEY ?\+|DISNEY PLUS/, 'Disney+', 'Subscriptions'),
   B(/APPLE\.COM|ITUNES|ICLOUD/, 'Apple', 'Subscriptions'),
@@ -75,7 +75,7 @@ const BRANDS = [
   B(/GOOGLE ?PLAY|GOOGLE \*|GOOGLE G /, 'Google Play', 'Entertainment'), B(/STEAM|PLAYSTATION|XBOX|NINTENDO|EPIC GAMES|RIOT ?GAMES|BLIZZARD|ENEBA|\bCDKEYS|\bG2A\b|HUMBLE ?BUNDLE/, '', 'Entertainment'),
   B(/CINEMA|ODEON|\bVUE\b|CINEWORLD|PICTUREHOUSE|EVERYMAN|TICKETMASTER|TICKET|EVENTBRITE|\bDICE\b|SKIDDLE|FATSOMA|THEATRE|MUSEUM|MUSEO|PALACIO|CATEDRAL|BOWLING|ARCADE|ESCAPE ROOM|\bZOO\b/, '', 'Entertainment'),
   // health & fitness
-  B(/PUREGYM/, 'PureGym', 'Health & fitness'), B(/THE GYM|GYM\b|FITNESS|SPORTS CENTRE|LEISURE|TENNIS|PADEL|\bGOLF\b|KORFBALL|FOOTBALL|FOOTY|CLIMBING|URBAN JUNGLE|PLAYTOMIC|SWIM|YOGA|MYPROTEIN|BULK POWDERS|HOLLAND ?& ?BARRETT/, '', 'Health & fitness'),
+  B(/PURE ?GYM/, 'PureGym', 'Health & fitness'), B(/THE GYM (LT|GROUP)/, 'The Gym Group', 'Health & fitness'), B(/THE GYM|GYM\b|FITNESS|SPORTS CENTRE|LEISURE|TENNIS|PADEL|\bGOLF\b|KORFBALL|FOOTBALL|FOOTY|CLIMBING|URBAN JUNGLE|PLAYTOMIC|SWIM|YOGA|MYPROTEIN|BULK POWDERS|HOLLAND ?& ?BARRETT/, '', 'Health & fitness'),
   B(/BOOTS\b|SUPERDRUG|PHARMACY|CHEMIST|DENTAL|DENTIST|OPTICIAN|SPECSAVERS|VISION EXPRESS|\bNHS\b|BARBER|HAIR|SALON/, '', 'Health & fitness'),
   // travel
   B(/AIRBNB/, 'Airbnb', 'Travel'), B(/BOOKING\.COM/, 'Booking.com', 'Travel'), B(/RYANAIR/, 'Ryanair', 'Travel'), B(/EASYJET/, 'easyJet', 'Travel'),
@@ -135,6 +135,7 @@ export function categorise(description: string, amount: number, institution = ''
   if (TRANSFER.test(s)) return 'Transfers'
   const person = PERSON_PAYMENT.test(s)
   const own = institution.toUpperCase()
+  if (BANKS.some(b => s.trim() === b && !own.includes(b))) return 'Transfers' // Monzo shows money from your other bank as just "CHASE"
   if (person && BANKS.some(b => s.includes(b) && !own.includes(b))) return 'Transfers' // money moving to or from another of your banks
   const brand = BRANDS.find(b => b.re.test(s))
   if (brand) return brand.category
@@ -146,6 +147,8 @@ export function categorise(description: string, amount: number, institution = ''
 }
 
 const WEAK = new Set(['', 'Other', 'Income', 'People'])
+/** Categories that teach nothing about a merchant. Income does: it is how an employer paid like a person stays marked as pay. */
+const UNTAUGHT = new Set(['', 'Other', 'People'])
 
 /**
  * Sorts transactions that need it and returns the ones that changed.
@@ -158,7 +161,7 @@ export function smartSort(db: Tables, resortAll: boolean): Txn[] {
   const bank = new Map(db.accounts.map(a => [a.id, a.institution]))
   const votes = new Map<string, Map<string, number>>()
   for (const t of db.transactions) {
-    if (WEAK.has(t.category)) continue
+    if (UNTAUGHT.has(t.category)) continue
     const k = merchantKey(t.description)
     const m = votes.get(k) ?? new Map<string, number>()
     m.set(t.category, (m.get(t.category) ?? 0) + 1)
@@ -166,13 +169,15 @@ export function smartSort(db: Tables, resortAll: boolean): Txn[] {
   }
   const learned = (t: Txn) => {
     const m = votes.get(merchantKey(t.description))
-    return m ? [...m].sort((a, b) => b[1] - a[1])[0][0] : null
+    // Money going out is never income, whatever the same name was marked as when it paid you.
+    return m ? [...m].filter(([c]) => c !== 'Income' || t.amount > 0).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null : null
   }
   const next = new Map<string, string>()
   for (const t of db.transactions) {
     if (t.source === 'mirror' || t.source === 'adjustment' || t.source === 'tfl') continue
     const rule = categorise(t.description, t.amount, bank.get(t.account_id))
     if (t.category === '') next.set(t.id, rule === 'Transfers' ? rule : learned(t) ?? rule)
+    else if (t.category === 'Income' && rule === 'People') continue // you marked this as pay
     else if (resortAll && (WEAK.has(t.category) || t.category === 'Transfers' || !WEAK.has(rule))) next.set(t.id, rule)
   }
   // Transfer pairs across your own accounts

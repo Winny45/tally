@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Legend, Lines } from '../components/charts'
 import type { Series } from '../components/charts'
 import { Chips, Field, num, Stat } from '../components/ui'
-import { monthlyAverages, netWorth, project } from '../lib/analytics'
+import { monthlyAverages, netWorth, project, regularIncome } from '../lib/analytics'
 import { useStore } from '../lib/store'
 import { money0 } from '../lib/util'
 
@@ -11,8 +11,9 @@ const HORIZONS: [string, string][] = [['6', '6 months'], ['12', '1 year'], ['36'
 export function ForecastSection() {
   const { db } = useStore()
   const avg = useMemo(() => monthlyAverages(db.transactions), [db.transactions])
+  const pay = regularIncome(db.recurring)
   const [months, setMonths] = useState('12')
-  const [income, setIncome] = useState(String(Math.round(avg.income)))
+  const [income, setIncome] = useState(String(Math.round(pay || avg.income)))
   const [spend, setSpend] = useState(String(Math.round(avg.spend)))
   const [cut, setCut] = useState(100)
   const [savingsRate, setSavingsRate] = useState('4')
@@ -45,7 +46,7 @@ export function ForecastSection() {
       <div className="card">
         <h2>Assumptions</h2>
         <div className="grid cols-2">
-          <Field label="Monthly income (£)" hint={`Your recent average is ${money0(avg.income)}`}><input inputMode="decimal" value={income} onChange={e => setIncome(e.target.value)} /></Field>
+          <Field label="Monthly income (£)" hint={pay ? `Your regular pay under Bills. Recent average, including other money in: ${money0(avg.income)}` : `Your recent average is ${money0(avg.income)}`}><input inputMode="decimal" value={income} onChange={e => setIncome(e.target.value)} /></Field>
           <Field label="Monthly spending (£)" hint={`Your recent average is ${money0(avg.spend)}`}><input inputMode="decimal" value={spend} onChange={e => setSpend(e.target.value)} /></Field>
           <Field label="Interest on savings accounts (% a year)"><input inputMode="decimal" value={savingsRate} onChange={e => setSavingsRate(e.target.value)} /></Field>
           <Field label="Growth on investments (% a year)"><input inputMode="decimal" value={investRate} onChange={e => setInvestRate(e.target.value)} /></Field>

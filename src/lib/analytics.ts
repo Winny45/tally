@@ -1,6 +1,6 @@
 import { merchantKey, merchantName, NON_SPEND } from './categories'
 import type { Account, Frequency, Recurring, Tables, Txn } from './types'
-import { addDays, addMonths, daysBetween, fmtDate, monthStart, round2, sum, today, weekStart } from './util'
+import { addDays, addMonths, daysBetween, fmtDate, monthStart, parseISO, round2, sum, today, weekStart } from './util'
 
 export const isSpend = (t: Txn) => t.amount < 0 && !NON_SPEND.has(t.category)
 export const isIncome = (t: Txn) => t.amount > 0 && !NON_SPEND.has(t.category)
@@ -81,6 +81,31 @@ export function dueDates(start: string, f: Frequency, from: string, count: numbe
 }
 /** The next date on or after today that this item falls due. */
 export const nextDue = (r: Recurring) => dueDates(r.next_due, r.frequency, today(), 1)[0]
+/** The next `count` dates on or after `from` (and before `until`) that a regular income arrives. Monthly pay due on a weekend comes the Friday before. */
+export function payDates(r: Recurring, from: string, count: number, until = '9999'): string[] {
+  const friday = (d: string) => {
+    const day = parseISO(d).getDay()
+    return r.frequency !== 'monthly' ? d : day === 6 ? addDays(d, -1) : day === 0 ? addDays(d, -2) : d
+  }
+  return dueDates(r.next_due, r.frequency, from, count + 1).filter(d => d < until).map(friday).filter(d => d >= from).slice(0, count)
+}
+const sameName = (a: Recurring, b: Recurring) => a.name.trim().toLowerCase() === b.name.trim().toLowerCase()
+/**
+ * Every payday to come, soonest first. A change in pay is a second income with the same name and a later first
+ * date: the old amount applies until then, and the new one from then on.
+ */
+export function paySchedule(recurring: Recurring[], from: string, count: number): { r: Recurring; date: string }[] {
+  const pay = recurring.filter(r => r.active && r.kind === 'income')
+  return pay.flatMap(r => {
+    const until = pay.filter(o => sameName(o, r) && o.next_due > r.next_due).map(o => o.next_due).sort()[0]
+    return payDates(r, from, count, until).map(date => ({ r, date }))
+  }).sort((a, b) => a.date.localeCompare(b.date)).slice(0, count)
+}
+/** Regular income a month once any pay changes already entered have happened; 0 when none is set. */
+export function regularIncome(recurring: Recurring[]) {
+  const pay = recurring.filter(r => r.active && r.kind === 'income')
+  return round2(sum(pay.filter(r => !pay.some(o => sameName(o, r) && o.next_due > r.next_due)).map(monthlyCost)))
+}
 export function upcoming(recurring: Recurring[], days: number) {
   const limit = addDays(today(), days)
   return recurring.filter(r => r.active).map(r => ({ r, due: nextDue(r) }))

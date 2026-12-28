@@ -1,4 +1,4 @@
-import { byCategory, cashAvailable, dueDates, isIncome, isSpend } from './analytics'
+import { byCategory, cashAvailable, dueDates, isIncome, isSpend, paySchedule } from './analytics'
 import { merchantKey, merchantName } from './categories'
 import { isEstimated } from './estimated'
 import type { Account, Budget, Frequency, Recurring, Tables, Txn } from './types'
@@ -44,9 +44,12 @@ export function detectPay(db: Tables): { name: string; amount: number; frequency
 /** The next date strictly after today that money is expected in. */
 export function nextPayday(db: Tables): Payday {
   const t = today()
-  const set = db.recurring.filter(r => r.active && r.kind === 'income').sort((a, b) => b.amount - a.amount)[0]
+  // Your main income is the biggest one; where its amount is due to change, the one that applies next counts.
+  const names = new Set(db.recurring.map(r => r.name.trim().toLowerCase()))
+  const next = [...names].flatMap(n => paySchedule(db.recurring.filter(r => r.name.trim().toLowerCase() === n), addDays(t, 1), 1)).sort((a, b) => b.r.amount - a.r.amount)[0]
+  const set = next?.r
   if (set) {
-    return { date: dueDates(set.next_due, set.frequency, addDays(t, 1), 1)[0], source: 'set', name: set.name, amount: set.amount, frequency: set.frequency, recurring: set }
+    return { date: next.date, source: 'set', name: set.name, amount: set.amount, frequency: set.frequency, recurring: set }
   }
   const found = detectPay(db)
   if (found) {
